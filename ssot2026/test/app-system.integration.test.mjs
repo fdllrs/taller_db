@@ -38,6 +38,7 @@ import {
     principal,
     readObject,
     requireUser,
+    SqlValidationFailure,
     startServer,
 } from 'ssot2026';
 
@@ -209,4 +210,23 @@ test('PostgreSQL: startServer, createAdmin, loadExamples and extraRoutes work wi
     const health = await fetch(`${base}/health`);
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), {ok: true});
+
+    // Real pg.Pool and checked-out PoolClient validate SQL before reaching PostgreSQL
+    await assert.rejects(
+        started.pool.query(`SELECT * FROM ${quote(schema)}."items" a JOIN ${quote(schema)}."items" b ON a.status = b.status`),
+        error => error instanceof SqlValidationFailure && error.errors[0].rule === 'join-no-pk',
+    );
+    const client = await started.pool.connect();
+    try {
+        await assert.rejects(
+            client.query(`SELECT * FROM ${quote(schema)}."items" a CROSS JOIN ${quote(schema)}."accounts" b`),
+            error => error instanceof SqlValidationFailure && error.errors[0].rule === 'cross-join',
+        );
+        const allowed = await client.query(
+            `SELECT a.code, b.usuario FROM ${quote(schema)}."items" a CROSS JOIN ${quote(schema)}."accounts" b /* allow-cross-join "verificación" */ ORDER BY a.code`,
+        );
+        assert.equal(allowed.rows.length, 2);
+    } finally {
+        client.release();
+    }
 });

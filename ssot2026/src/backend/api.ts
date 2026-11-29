@@ -28,6 +28,7 @@ import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import type {Authentication} from './auth.js';
 import {allowedFields} from './column-security.js';
 import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import {createValidatedPool} from './sql-validator.js';
 
 function readRow(context: AppContext, fields: Readonly<Record<string, AppFieldInfo>>, value: unknown): Record<string, unknown> {
     const row = readObject(value, Object.keys(fields));
@@ -39,10 +40,11 @@ function readRow(context: AppContext, fields: Readonly<Record<string, AppFieldIn
 export function registerEntityApi<S extends AppSystem>(
     system: S,
     app: Express,
-    pool: Pick<Pool, 'query' | 'connect'>,
+    rawPool: Pick<Pool, 'query' | 'connect'>,
     auth: Authentication,
     publish: (name: EntityName<S>) => void = () => {},
 ): void {
+    const pool = createValidatedPool(system, rawPool);
     const schema = systemSchema(system);
     const router = express.Router();
     const entities = new Map<string, AppEntityInfo>(Object.values(system.entities)
@@ -77,10 +79,13 @@ export function registerEntityApi<S extends AppSystem>(
             const targetReadable = allowedFields(target, 'read');
             const pairs = Object.entries(fk.fields);
             if (!pairs.every(([source, destination]) => writable[source] && targetReadable[destination])) return [];
+            const nameFields = Object.values(targetReadable).filter(field => field.isName).map(field => field.name);
+            const comboBoxFields = Object.values(targetReadable).filter(field => field.inComboBox === true).map(field => field.name);
             return [{name, entity: target.name,
                 fields: Object.fromEntries(pairs.map(([source, destination]) => [writable[source]!.inputName, destination])),
-                displayFields: [...new Set([...pairs.map(([, destination]) => destination),
-                    ...Object.values(targetReadable).filter(field => field.isName).map(field => field.name)])],
+                displayFields: [...new Set([...pairs.map(([, destination]) => destination), ...nameFields, ...comboBoxFields])],
+                nameFields,
+                comboBoxFields,
             }];
         });
         const keyValues = (key: unknown) => {

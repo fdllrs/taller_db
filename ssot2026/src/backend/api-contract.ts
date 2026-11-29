@@ -47,6 +47,8 @@ export type EntityForeignKey<S extends AppSystem> = {
         entity: E;
         fields: Readonly<Record<string, keyof EntityRow<S, E> & string>>;
         displayFields: readonly (keyof EntityRow<S, E> & string)[];
+        nameFields: readonly (keyof EntityRow<S, E> & string)[];
+        comboBoxFields: readonly (keyof EntityRow<S, E> & string)[];
     }
 }[EntityName<S>];
 

@@ -18,6 +18,7 @@ import type {InputConstraints} from './browser-contract.js';
 
 export type AppFieldDef<TTypes extends TypeCollection> = CoreFieldDef<TTypes> & {
     isName?: boolean;
+    inComboBox?: boolean;
     label?: string;
     description?: string;
     maxLength?: number;
@@ -35,6 +36,7 @@ export type AppFieldDef<TTypes extends TypeCollection> = CoreFieldDef<TTypes> & 
 export type AppFieldInfo = CoreFieldInfo<TypeCollection> & {
     readonly type: string;
     readonly isName: boolean;
+    readonly inComboBox?: boolean;
     readonly label: string;
     readonly description: string;
     readonly maxLength: number;

@@ -10,6 +10,7 @@ import {apiErrorHandler} from './api-errors.js';
 import {createAuthentication, registerAuthApi, type Authentication} from './auth.js';
 import {initializeUsers, reportInitialization, type BootstrapCredentials} from './bootstrap.js';
 import {registerEntityEvents} from './entity-events.js';
+import {createValidatedPool} from './sql-validator.js';
 
 export type ExtraRoutes = (app: Express, pool: Pool, auth: Authentication) => void;
 
@@ -45,14 +46,15 @@ export function createApp<S extends AppSystem>(
     options: CreateAppOptions,
 ): {app: Express; auth: Authentication; publish: (name: EntityName<S>) => void} {
     const app = express();
-    const auth = createAuthentication(system, options.pool, options.jwtSecret);
+    const pool = createValidatedPool(system, options.pool);
+    const auth = createAuthentication(system, pool, options.jwtSecret);
     const publish = registerEntityEvents(system, app, auth);
-    registerAuthApi(system, app, options.pool, auth);
-    registerEntityApi(system, app, options.pool, auth, publish);
-    if (options.extraRoutes) options.extraRoutes(app, options.pool, auth);
+    registerAuthApi(system, app, pool, auth);
+    registerEntityApi(system, app, pool, auth, publish);
+    if (options.extraRoutes) options.extraRoutes(app, pool, auth);
 
     app.get('/health', async (_, res) => {
-        await options.pool.query('SELECT 1');
+        await pool.query('SELECT 1');
         res.json({ok: true});
     });
     app.get('/menu', (_, res) => { res.redirect('/'); });
@@ -67,11 +69,12 @@ export async function startServer<S extends AppSystem>(
     options: StartServerOptions = {},
 ): Promise<StartedServer> {
     const ownsPool = !options.pool;
-    const pool = options.pool ?? createDatabasePool(
+    const rawPool = options.pool ?? createDatabasePool(
         system,
         options.databaseConfig ?? defaultDatabaseConfig,
         options.timezone ?? system.timezone,
     );
+    const pool = createValidatedPool(system, rawPool);
     try {
         const {app, auth} = createApp(system, {
             pool,

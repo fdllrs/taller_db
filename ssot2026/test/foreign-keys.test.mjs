@@ -3,22 +3,52 @@ import test from 'node:test';
 import {createReferenceFields, referenceOptions} from '../dist/frontend/foreign-keys.js';
 import {loadReferenceSources} from '../dist/frontend/reference-sources.js';
 
-test('FK options display keys and names while preserving the original value types', () => {
-    const reference = {entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion']};
+test('FK options display isName without raw code and fall back to key when name is absent', () => {
+    const reference = {entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion'], nameFields: ['descripcion'], comboBoxFields: []};
     assert.deepEqual(referenceOptions(reference, [
         {plan: 0, descripcion: 'Inicial'}, {plan: 2026, descripcion: '<script>text</script>'},
         {plan: 1993, descripcion: null}, {plan: null, descripcion: 'No key'},
     ]), [
-        {label: '0 — Inicial', values: {plan: 0}},
-        {label: '2026 — <script>text</script>', values: {plan: 2026}},
-        {label: '1993', values: {plan: 1993}},
+        {label: 'Inicial', comboLabel: 'Inicial', values: {plan: 0}},
+        {label: '<script>text</script>', comboLabel: '<script>text</script>', values: {plan: 2026}},
+        {label: '1993', comboLabel: '1993', values: {plan: 1993}},
+    ]);
+});
+
+test('FK options include inComboBox fields in comboLabel without repeating isName or key fallback', () => {
+    const withName = {
+        fields: {materia: 'cod_mat'},
+        displayFields: ['cod_mat', 'nombre', 'horas_semanales'],
+        nameFields: ['nombre'],
+        comboBoxFields: ['nombre', 'horas_semanales'],
+    };
+    assert.deepEqual(referenceOptions(withName, [
+        {cod_mat: 'ALG', nombre: 'Álgebra', horas_semanales: 6},
+        {cod_mat: 'OPT', nombre: null, horas_semanales: 4},
+    ]), [
+        {label: 'Álgebra', comboLabel: 'Álgebra — 6', values: {materia: 'ALG'}},
+        {label: 'OPT', comboLabel: 'OPT — 4', values: {materia: 'OPT'}},
+    ]);
+    const withoutName = {
+        fields: {pabellon: 'pab'},
+        displayFields: ['pab', 'pabellon'],
+        nameFields: [],
+        comboBoxFields: ['pabellon'],
+    };
+    assert.deepEqual(referenceOptions(withoutName, [
+        {pab: 'P1', pabellon: 'Pabellón 1'},
+    ]), [
+        {label: 'P1', comboLabel: 'P1 — Pabellón 1', values: {pabellon: 'P1'}},
     ]);
 });
 
 test('FK options map source aliases and composite keys without collapsing false or empty text to null', () => {
     assert.deepEqual(referenceOptions({fields: {code: 'key', enabled: 'active'}, displayFields: ['key', 'name']}, [
         {key: '', active: false, name: 'Empty code'}, {key: 'A', active: null, name: 'No complete key'},
-    ]), [{label: '"" — false — Empty code', values: {code: '', enabled: false}}]);
+    ]), [{label: 'Empty code', comboLabel: 'Empty code', values: {code: '', enabled: false}}]);
+    assert.deepEqual(referenceOptions({fields: {code: 'key', enabled: 'active'}, displayFields: ['key', 'active'], nameFields: []}, [
+        {key: '', active: false},
+    ]), [{label: '"" — false', comboLabel: '"" — false', values: {code: '', enabled: false}}]);
 });
 
 const source = (fields, rows, displayFields = Object.values(fields)) => ({reference: {fields, displayFields}, rows});
@@ -123,16 +153,16 @@ test('referenced entities supply their parent relationships without redundant FK
     const calls = [];
     const entities = {
         departments: {rows: [{building_id: 'A', department_id: 0, name: 'Math'}], foreignKeys: [
-            {name: 'building', entity: 'buildings', fields: {building_id: 'id'}, displayFields: ['id', 'name']},
+            {name: 'building', entity: 'buildings', fields: {building_id: 'id'}, displayFields: ['id', 'name'], nameFields: ['name'], comboBoxFields: []},
         ]},
         buildings: {rows: [{id: 'A', name: 'North'}, {id: 'B', name: 'South'}], foreignKeys: []},
     };
     const sources = await loadReferenceSources([
-        {name: 'department', entity: 'departments', fields: {building: 'building_id', department: 'department_id'}, displayFields: ['building_id', 'department_id', 'name']},
+        {name: 'department', entity: 'departments', fields: {building: 'building_id', department: 'department_id'}, displayFields: ['building_id', 'department_id', 'name'], nameFields: ['name'], comboBoxFields: []},
     ], async name => { calls.push(name); return entities[name]; });
     const fields = createReferenceFields(sources);
     assert.deepEqual(calls, ['departments', 'buildings']);
-    assert.deepEqual(labels(fields, 'building'), [{value: 'A', label: 'A — North'}, {value: 'B', label: 'B — South'}]);
+    assert.deepEqual(labels(fields, 'building'), [{value: 'A', label: 'North'}, {value: 'B', label: 'South'}]);
     fields.change('building', 'A');
     assert.deepEqual(options(fields, 'department'), [0]);
     fields.change('department', 0);
@@ -163,13 +193,14 @@ test('the same code and isName produce one option across multiple parent context
             {building: 'A', id: 0, name: 'Shared'}, {building: 'B', id: 0, name: 'Shared'},
         ], ['name']),
     ]);
-    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: '0 — Shared'}]);
+    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: 'Shared'}]);
     fields.change('department', 0);
+    assert.equal(fields.value('building'), null);
     assert.deepEqual(options(fields, 'building'), ['A', 'B']);
     fields.change('building', 'A');
-    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: '0 — Shared'}]);
+    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: 'Shared'}]);
     fields.change('building', 'B');
-    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: '0 — Shared'}]);
+    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: 'Shared'}]);
     assert.equal(fields.value('department'), 0);
 });
 
@@ -206,13 +237,13 @@ test('enrolment has Department, Subject, Period and Student selectors with month
     assert.equal(period.label, '3 / 2027');
     fields.change('month', period.value, period.key);
     assert.deepEqual(options(fields, 'department'), ['DM']);
-    assert.deepEqual(labels(fields, 'subject'), [{value: '101', label: '101 — Algebra'}]);
+    assert.deepEqual(labels(fields, 'subject'), [{value: '101', label: 'Algebra'}]);
     assert.equal(fields.value('month'), 3);
     assert.equal(fields.value('year'), 2027);
     assert.equal(fields.value('student'), 2);
     fields.change('month', null);
     fields.change('department', 'DC');
-    assert.deepEqual(labels(fields, 'subject'), [{value: '101', label: '101 — Programming'}, {value: '201', label: '201 — Algorithms'}]);
+    assert.deepEqual(labels(fields, 'subject'), [{value: '101', label: 'Programming'}, {value: '201', label: 'Algorithms'}]);
     fields.change('subject', '201');
     assert.deepEqual(fields.options('month').map(option => option.values), [{month: 8, year: 2026}]);
     assert.equal(fields.value('student'), 2);
@@ -225,9 +256,10 @@ test('different isName values for the same code remain distinct and filter their
             {building: 'A', id: 0, name: 'Math'}, {building: 'B', id: 0, name: 'Math'}, {building: 'C', id: 0, name: 'Science'},
         ], ['building', 'id', 'name']),
     ]);
-    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: '0 — Math'}, {value: 0, label: '0 — Science'}]);
+    assert.deepEqual(labels(fields, 'department'), [{value: 0, label: 'Math'}, {value: 0, label: 'Science'}]);
     const [math, science] = fields.options('department');
     fields.change('department', math.value, math.key);
+    assert.equal(fields.value('building'), null);
     assert.deepEqual(options(fields, 'building'), ['A', 'B']);
     fields.change('building', 'A');
     fields.change('department', science.value, science.key);
@@ -263,8 +295,53 @@ test('an explicit Period entity joins through Course and filters complete month/
     const period = fields.options('month').find(option => option.values.month === 3 && option.values.year === 2026);
     fields.change('month', period.value, period.key);
     assert.deepEqual(options(fields, 'department'), ['DC']);
-    assert.deepEqual(labels(fields, 'subject'), [{value: '101', label: '101 — Programming'}]);
+    assert.deepEqual(labels(fields, 'subject'), [{value: '101', label: 'Programming'}]);
     fields.change('month', null);
-    fields.change('subject', '101', fields.options('subject').find(option => option.label === '101 — Algebra').key);
+    fields.change('subject', '101', fields.options('subject').find(option => option.label === 'Algebra').key);
     assert.deepEqual(fields.options('month').map(option => option.values), [{month: 8, year: 2027}]);
+});
+
+test('selecting a child in a composite FK while parent is empty auto-fills unambiguous ancestors', () => {
+    const fields = createReferenceFields([
+        {
+            reference: {fields: {region: 'code'}, displayFields: ['code', 'name'], nameFields: ['name'], comboBoxFields: []},
+            rows: [{code: 'CABA', name: 'Ciudad Autónoma'}, {code: 'BA', name: 'Buenos Aires'}],
+        },
+        {
+            reference: {fields: {region: 'region', city: 'city'}, displayFields: ['region', 'city', 'name', 'zip'], nameFields: ['name'], comboBoxFields: ['zip']},
+            rows: [
+                {region: 'CABA', city: 'palermo', name: 'Palermo', zip: '1414'},
+                {region: 'BA', city: 'tigre', name: 'Tigre', zip: '1648'},
+                {region: 'BA', city: 'vicente_lopez', name: 'Vicente López', zip: '1638'},
+            ],
+        },
+    ]);
+    const palermo = fields.options('city').find(option => option.value === 'palermo');
+    assert.equal(palermo.label, 'Palermo');
+    assert.equal(palermo.comboLabel, 'Palermo — 1414');
+    fields.change('city', palermo.value, palermo.key);
+    assert.equal(fields.value('city'), 'palermo');
+    assert.equal(fields.value('region'), 'CABA');
+
+    // Editable options on the already-selected parent still offer all regions so the user can switch parent.
+    assert.deepEqual(fields.editableOptions('region').map(option => option.label), ['Ciudad Autónoma', 'Buenos Aires']);
+    // Editable options on the child remain filtered by the selected parent.
+    assert.deepEqual(fields.editableOptions('city').map(option => option.label), ['Palermo']);
+
+    // Switching parent clears incompatible child and filters child to new parent.
+    fields.change('region', 'BA');
+    assert.equal(fields.value('city'), null);
+    assert.deepEqual(fields.editableOptions('city').map(option => option.label), ['Tigre', 'Vicente López']);
+});
+
+test('selecting a leaf in a 3-level hierarchy while ancestors are empty auto-fills all unique ancestors', () => {
+    const fields = createReferenceFields(hierarchy());
+    fields.change('subject', 'other');
+    assert.equal(fields.value('building'), 'A');
+    assert.equal(fields.value('department'), 1);
+    assert.equal(fields.value('subject'), 'other');
+    // Parent editableOptions ignores descendants when selected, while child respects ancestors.
+    assert.deepEqual(fields.editableOptions('building').map(option => option.value), ['A', 'B', 'C']);
+    assert.deepEqual(fields.editableOptions('department').map(option => option.value), [0, 1]);
+    assert.deepEqual(fields.editableOptions('subject').map(option => option.value), ['other']);
 });

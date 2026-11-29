@@ -13,6 +13,7 @@ const myHumanBehaviours: HumanProvider<typeof appTypeDefs> = {...humanBehaviours
 
 type MyFieldDef = CoreFieldDef<typeof appTypeDefs> & {
     isName?: boolean
+    inComboBox?: boolean
     label?: string
     description?: string
     maxLength?: number
@@ -34,6 +35,7 @@ const myTypes = defineTypes({
     completeField: (fieldDef: MyFieldDef, name: string) => ({
         ...completeCoreField(fieldDef, name),
         isName     : fieldDef.isName ?? false,
+        inComboBox : fieldDef.inComboBox ?? false,
         label      : fieldDef.label ?? name.replace(/_/g,' '),
         description: fieldDef.description ?? '',
         maxLength  : fieldDef.maxLength ?? 100,

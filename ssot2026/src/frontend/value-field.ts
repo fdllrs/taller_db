@@ -5,6 +5,11 @@ type Column = EntityInputColumn;
 type Value = FieldValue;
 type Editor = {input: HTMLInputElement | HTMLSelectElement; read: () => Value; requiredWhenEnabled?: boolean};
 
+function textEditor(_constraints: Column['constraints']): Editor {
+    const input = element('input');
+    return {input, read: () => input.value};
+}
+
 function integerEditor(constraints: Column['constraints']): Editor {
     const input = element('input');
     input.type = 'number';
@@ -20,12 +25,8 @@ function enumEditor(constraints: Column['constraints']): Editor {
     return {input, read: () => input.value, requiredWhenEnabled: true};
 }
 
-// Each supported display type has one editor. Adding a backend type requires a renderer.
-const editors = {
-    text: (_constraints) => {
-        const input = element('input');
-        return {input, read: () => input.value};
-    },
+const editors: Readonly<Record<string, (constraints: Column['constraints']) => Editor>> = {
+    text: textEditor,
     password: constraints => {
         const input = element('input');
         input.type = 'password';
@@ -36,19 +37,23 @@ const editors = {
     },
     integer: integerEditor,
     posInteger: integerEditor,
-    regularidad: enumEditor,
-    cuatrimestre: enumEditor,
     boolean: (_constraints) => {
         const input = element('select');
         input.add(new Option('No', 'false'));
         input.add(new Option('Sí', 'true'));
         return {input, read: () => input.value === 'true'};
     },
-} satisfies Record<Column['type'], (constraints: Column['constraints']) => Editor>;
+};
+
+function editorFor(column: Column): Editor {
+    const factory = editors[column.type]
+        ?? (column.constraints.options ? enumEditor : column.constraints.minimum !== undefined ? integerEditor : textEditor);
+    return factory(column.constraints);
+}
 
 // Shared by row editing and equality filters; null remains distinct from empty text.
 export function createValueField(column: Column, value?: Value, optional = false) {
-    const editor: Editor = editors[column.type](column.constraints);
+    const editor: Editor = editorFor(column);
     const input = editor.input;
     const select = input instanceof HTMLSelectElement;
     input.id = `field-${crypto.randomUUID()}`;

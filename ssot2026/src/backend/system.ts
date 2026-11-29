@@ -5,6 +5,7 @@ import { defineTypes, type CoreFieldDef, completeCoreField, defineRecord,
     withValidators
 } from 'system-definition'
 import { humanBehaviours } from "system-definition/examples";
+import {defineAppSystem} from './app-system.js';
 import {appTypeDefs, appTypeBehaviours, inputConstraints} from './value-types.js';
 export {migrationAuthoring} from './migration-authoring.js';
 
@@ -196,3 +197,12 @@ export const sqlMapping = {
     boolean: sqlTypes.boolean,
     password: sqlTypes.text,
 } satisfies SqlTypeMapping<typeof ssot>;
+
+export const exampleSystem = defineAppSystem({
+    context: myContext,
+    entities: myEntities,
+    entityLabels,
+    authenticationEntity,
+    sqlMapping,
+});
+export type ExampleSystem = typeof exampleSystem;

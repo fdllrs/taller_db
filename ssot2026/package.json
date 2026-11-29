@@ -1,6 +1,23 @@
 {
     "name": "ssot2026",
     "type": "module",
+    "main": "./dist/backend/index.js",
+    "types": "./dist/backend/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/backend/index.d.ts",
+            "default": "./dist/backend/index.js"
+        },
+        "./database": {
+            "types": "./dist/backend/database.d.ts",
+            "default": "./dist/backend/database.js"
+        },
+        "./browser-contract": {
+            "types": "./dist/backend/browser-contract.d.ts",
+            "default": "./dist/backend/browser-contract.js"
+        },
+        "./package.json": "./package.json"
+    },
     "dependencies": {
         "@system-definition/postgres-migrations": "file:../system-definition/consumers/postgres-migrations",
         "express": "^5.2.1",
@@ -17,7 +34,7 @@
     },
     "scripts": {
         "build": "tsc -b ./src/backend && tsc -p ./src/frontend",
-        "start": "node --env-file-if-exists=.env ./dist/backend/server",
+        "start": "node --env-file-if-exists=.env ./dist/backend/server.js",
         "auth:create-admin": "node --env-file-if-exists=.env ./dist/backend/create-admin.js",
         "data:examples": "node --env-file-if-exists=.env ./dist/backend/load-examples.js",
         "test:data": "npm run build && node --env-file-if-exists=.env --test test/tab-data.integration.test.mjs",

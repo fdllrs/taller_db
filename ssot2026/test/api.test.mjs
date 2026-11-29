@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
 import {registerEntityApi} from '../dist/backend/api.js';
-import {myEntities, entityLabels} from '../dist/backend/system.js';
+import {myEntities, entityLabels, exampleSystem} from '../dist/backend/system.js';
 import {browsing} from '../dist/backend/browsing.js';
 import {entityResult} from './helpers/entity-result.mjs';
 import {createAuthentication} from '../dist/backend/auth.js';
@@ -16,8 +16,8 @@ const fetch = (url, options = {}) => globalThis.fetch(url, {...options,
 async function startApi(t, query) {
     const app = express();
     const user = {id: 'admin', usuario: 'admin', version_sesion: 'test-version'};
-    const auth = createAuthentication({query: async () => ({rows: [user]})}, 'test-only-secret-with-at-least-32-bytes');
-    registerEntityApi(app, typeof query === 'function' ? {query, connect: async () => { throw new Error('Unexpected transaction'); }} : query, auth);
+    const auth = createAuthentication(exampleSystem, {query: async () => ({rows: [user]})}, 'test-only-secret-with-at-least-32-bytes');
+    registerEntityApi(exampleSystem, app, typeof query === 'function' ? {query, connect: async () => { throw new Error('Unexpected transaction'); }} : query, auth);
     const server = await new Promise(resolve => {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });

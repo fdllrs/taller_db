@@ -3,6 +3,7 @@ import {spawn} from 'node:child_process';
 import {once} from 'node:events';
 import test from 'node:test';
 import {initializeUsers} from '../dist/backend/bootstrap.js';
+import {exampleSystem} from '../dist/backend/system.js';
 import {withTestDatabase} from './helpers/database.mjs';
 import {versionOf} from './helpers/version.mjs';
 
@@ -10,7 +11,7 @@ import {versionOf} from './helpers/version.mjs';
 test('server startup, authenticated CRUD and atomic bulk deletion use the app connection', {timeout: 60000}, async t => {
     await withTestDatabase(async ({pool, config}) => {
         const password = 'crud-test-long-password';
-        await initializeUsers(pool, {username: 'crud-admin', password});
+        await initializeUsers(exampleSystem, pool, {username: 'crud-admin', password});
         const child = spawn(process.execPath, ['dist/backend/server.js'], {
             env: {...process.env, DATABASE_URL: config.connectionString ?? '', PGDATABASE: config.database,
                 PGHOST: config.host, PGPORT: String(config.port), PGUSER: config.user, PGPASSWORD: config.password,

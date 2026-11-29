@@ -8,21 +8,22 @@ import {initializeUsers} from '../dist/backend/bootstrap.js';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
 import {registerEntityEvents} from '../dist/backend/entity-events.js';
+import {exampleSystem} from '../dist/backend/system.js';
 
 test('table navigation and spreadsheet work with the real API', {timeout: 90000}, async () => {
     await withTestDatabase(async ({pool}) => {
-        await initializeUsers(pool, {username: 'browser', password: 'browser-test-password'});
+        await initializeUsers(exampleSystem, pool, {username: 'browser', password: 'browser-test-password'});
         await pool.query("INSERT INTO ssot.planes (plan, descripcion) SELECT i, 'Plan ' || i FROM generate_series(1,201) i");
         await pool.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('DC', 'Computación')");
         await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('ALG', 'DC', 'Algoritmos', 1, true)");
         await pool.query("INSERT INTO ssot.estudiantes (legajo, nombre) VALUES ('E001', 'Estudiante')");
         await pool.query("INSERT INTO ssot.enrolamientos (legajo, cod_mat, cod_dep, año, cuatrimestre, nota, regularidad) VALUES ('E001', 'ALG', 'DC', 2026, '1C', 8, 'Regular')");
-        const app = express(), auth = createAuthentication(pool, 'browser-test-secret-with-at-least-32-bytes');
+        const app = express(), auth = createAuthentication(exampleSystem, pool, 'browser-test-secret-with-at-least-32-bytes');
         const loginRequests = [];
         app.use('/api/auth/login', (req, _res, next) => { loginRequests.push(req.method); next(); });
-        const publish = registerEntityEvents(app, auth);
-        registerAuthApi(app, pool, auth);
-        registerEntityApi(app, pool, auth, publish);
+        const publish = registerEntityEvents(exampleSystem, app, auth);
+        registerAuthApi(exampleSystem, app, pool, auth);
+        registerEntityApi(exampleSystem, app, pool, auth, publish);
         app.use('/assets', express.static('dist/frontend'));
         app.use(express.static('src/frontend/public'));
         const server = await new Promise(resolve => { const server = app.listen(0, '127.0.0.1', () => resolve(server)); });

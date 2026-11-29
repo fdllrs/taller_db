@@ -7,18 +7,20 @@ import {
 } from './app-system.js';
 import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {createRecoveryCodes} from './credentials.js';
+import {createValidatedPool} from './sql-validator.js';
 
 export type BootstrapResult = {created: false} | {created: true; usuario: string; codes: string[]};
 export type BootstrapCredentials = {username: string | undefined; password: string | undefined};
 
 export async function initializeUsers<S extends AppSystem>(
     system: S & AuthCredentialSystem<S>,
-    pool: Pool,
+    rawPool: Pool,
     credentials: BootstrapCredentials = {
         username: process.env['AUTH_ADMIN_USERNAME'],
         password: process.env['AUTH_ADMIN_PASSWORD'],
     },
 ): Promise<BootstrapResult> {
+    const pool = createValidatedPool(system, rawPool);
     const entity = resolveAuthEntity(system, ['id', 'usuario', 'contrasena_hash', 'recuperacion_hashes', 'version_sesion']);
     const schema = systemSchema(system);
     const table = entityTable(entity.name, schema);

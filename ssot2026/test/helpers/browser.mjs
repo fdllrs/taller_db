@@ -54,7 +54,9 @@ export async function withBrowser(run) {
             if (result.exceptionDetails) throw new Error(JSON.stringify(result.exceptionDetails));
             return result.result.value;
         };
-        await run({send, evaluate, errors});
+        const pages = async () => (await (await fetch(`http://127.0.0.1:${port}/json`)).json())
+            .filter(target => target.type === 'page');
+        await run({send, evaluate, errors, pages});
     } finally {
         if (socket?.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({id: 999999, method: 'Browser.close'}));

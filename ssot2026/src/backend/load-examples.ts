@@ -1,13 +1,14 @@
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Pool, type ClientConfig} from 'pg';
+import type {Pool, ClientConfig} from 'pg';
 import type {AppSystem} from './app-system.js';
-import {databaseConfig as defaultDatabaseConfig} from './database.js';
+import {createDatabasePool, databaseConfig as defaultDatabaseConfig} from './database.js';
 import {loadTabData} from './tab-data.js';
 
 export type LoadExamplesOptions = {
     pool?: Pool;
     databaseConfig?: ClientConfig;
+    timezone?: string;
 };
 
 export async function loadExamples<S extends AppSystem>(
@@ -16,7 +17,11 @@ export async function loadExamples<S extends AppSystem>(
     options: LoadExamplesOptions = {},
 ): Promise<number> {
     const ownsPool = !options.pool;
-    const pool = options.pool ?? new Pool(options.databaseConfig ?? defaultDatabaseConfig);
+    const pool = options.pool ?? createDatabasePool(
+        system,
+        options.databaseConfig ?? defaultDatabaseConfig,
+        options.timezone ?? system.timezone,
+    );
     try {
         return await loadTabData(system, pool, directory);
     } finally {

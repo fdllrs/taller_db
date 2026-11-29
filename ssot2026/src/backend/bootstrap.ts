@@ -1,5 +1,7 @@
 import type {Pool} from 'pg';
+import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
 import {
+    resolveAdministrators,
     resolveAuthEntity,
     systemSchema,
     type AppSystem,
@@ -20,6 +22,7 @@ export async function initializeUsers<S extends AppSystem>(
     },
 ): Promise<BootstrapResult> {
     const entity = resolveAuthEntity(system, ['id', 'usuario', 'contrasena_hash', 'recuperacion_hashes', 'version_sesion']);
+    const administrators = resolveAdministrators(system);
     const schema = systemSchema(system);
     const table = entityTable(entity.name, schema);
     const client = await pool.connect();
@@ -39,6 +42,13 @@ export async function initializeUsers<S extends AppSystem>(
         const recovery = createRecoveryCodes();
         Object.assign(row, {recuperacion_hashes: recovery.hashes});
         await insertPreparedRow(client, entity, row, schema);
+        if (administrators) {
+            const adminTable = entityTable(administrators.entity.name, schema);
+            await client.query(
+                `INSERT INTO ${adminTable} (${quote(administrators.userColumn)}) VALUES ($1) ON CONFLICT DO NOTHING`,
+                [row['usuario']],
+            );
+        }
         await client.query('COMMIT');
         return {created: true, usuario: String(row['usuario']), codes: recovery.codes};
     } catch (error) {

@@ -5,9 +5,11 @@ import {messageOf} from './messages.js';
 
 export class ApiRequestError extends Error {
     readonly problems: readonly Problem[];
-    constructor(message: string, problems: readonly Problem[] = []) {
+    readonly codigo: string | undefined;
+    constructor(message: string, problems: readonly Problem[] = [], codigo?: string) {
         super(problems.length ? problems.map(problem => messageOf(problem)).join(' ') : message);
         this.problems = problems;
+        this.codigo = codigo;
     }
 }
 
@@ -29,7 +31,7 @@ async function request(path: string, method = 'GET', body?: unknown, signal?: Ab
             window.dispatchEvent(new Event('sessionexpired'));
         }
         const error = await response.json() as ApiError;
-        throw new ApiRequestError(error.error, error.problems ?? []);
+        throw new ApiRequestError(error.error, error.problems ?? [], error.codigo);
     }
     return response;
 }
@@ -65,8 +67,9 @@ export function watchEntities(changed: (name: ChangedEntity | null) => void): ()
                         }
                     }
                 } finally { reader.releaseLock(); }
-            } catch {
+            } catch (error) {
                 if (controller.signal.aborted || !isAuthenticated()) return;
+                if (error instanceof ApiRequestError && error.codigo === 'no_autorizado') return;
             }
             // Transport reconnect delay, not a data freshness interval.
             await new Promise<void>(resolve => {

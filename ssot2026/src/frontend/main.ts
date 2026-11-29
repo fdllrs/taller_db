@@ -5,6 +5,7 @@ import {entityPage} from './entity-query.js';
 import {editColumnFilters} from './column-filters.js';
 import {element} from './dom.js';
 import {actionButton, setActionLabel} from './action-button.js';
+import {createNavLink, entityHref} from './nav-link.js';
 import {createTableNavigation} from './table-navigation.js';
 import {reviewRow} from './review-row.js';
 import {initializeAuthentication} from './auth-ui.js';
@@ -34,11 +35,12 @@ let canLeaveView = async () => true;
 let viewGeneration = 0;
 let allEntities: EntityName[] = [];
 let currentEntity: EntityName | null = null;
-const navigation = createTableNavigation(name => {
+function navigateToEntity(name: EntityName): void {
     if (workspace.disabled) return;
     if (currentEntity === name) navigation.activate(name);
     else void run(() => selectTab(name));
-});
+}
+const navigation = createTableNavigation(navigateToEntity);
 
 function syncUrl(state: GridUrlState, historyMode: HistoryMode): void {
     if (historyMode === 'none') return;
@@ -611,7 +613,13 @@ async function show(name: EntityName, initialState: GridUrlState = defaultGridUr
         addButton.disabled = missing.length > 0;
         addButton.title = missing.length ? message : 'Agregar fila';
         referenceNotice.replaceChildren(...missing.length ? [element('span', `⚠ ${message}`),
-            ...missing.map(({target}) => actionButton(`Ir a ${target.label}`, 'next', () => void run(() => selectTab(target.name))))] : []);
+            ...missing.map(({target}) => createNavLink({
+                href: entityHref(target.name),
+                label: `Ir a ${target.label}`,
+                icon: 'next',
+                dataset: {entity: target.name},
+                onNavigate: () => navigateToEntity(target.name),
+            }))] : []);
     }
 
     function appendCells(row: HTMLTableRowElement, editor: RowEditor): void {

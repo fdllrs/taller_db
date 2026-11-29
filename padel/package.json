@@ -53,8 +53,10 @@
         "migration:data": "npm run build && postgres-migrations data --ssot ./dist/system.js --database ./dist/database.js",
         "migration:apply": "npm run build && postgres-migrations apply --ssot ./dist/system.js --database ./dist/database.js",
         "migration:status": "npm run build && postgres-migrations status --ssot ./dist/system.js --database ./dist/database.js",
+        "migration:verify": "npm run build && node --env-file-if-exists=.env ./dist/verify-migrations.js",
         "test:types": "npm run build && node --test test/types.test.mjs",
         "test:migrations": "npm run build && node --env-file-if-exists=.env --test test/migrations.test.mjs",
+        "test:migration-verify": "npm run build && node --env-file-if-exists=.env --test test/migration-verify.test.mjs",
         "test:data": "npm run build && node --env-file-if-exists=.env --test test/data.integration.test.mjs",
         "test:server": "npm run build && node --env-file-if-exists=.env --test test/server.integration.test.mjs",
         "test": "npm run build && node --env-file-if-exists=.env --test test/*.test.mjs"

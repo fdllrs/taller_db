@@ -40,3 +40,12 @@ export {
 } from './server.js';
 export {createPadelAdmin, type CreatePadelAdminOptions} from './create-admin.js';
 export {defaultDataDirectory, loadPadelData, type LoadPadelDataOptions} from './load-data.js';
+export {
+    defaultDatabaseModule,
+    defaultMigrationsDirectory,
+    defaultSsotModule,
+    padelVerifyCliDefaults,
+    runPadelVerifyMigrationsCli,
+    verifyPadelMigrations,
+    type VerifyPadelMigrationsOptions,
+} from './verify-migrations.js';

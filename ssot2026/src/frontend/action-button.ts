@@ -13,26 +13,32 @@ const icons = {
     pin: 'M8 3h8M9 3v6l-3 4v2h12v-2l-3-4V3M12 15v6',
 } as const;
 
-export function setActionLabel(button: HTMLButtonElement, label: string): void {
-    button.setAttribute('aria-label', label);
-    button.title = label;
-    button.querySelector('.action-label')!.textContent = label;
-}
+export type ActionIcon = keyof typeof icons;
 
-export function actionButton(label: string, icon: keyof typeof icons, action: () => void, className = ''): HTMLButtonElement {
-    const button = element('button');
-    button.type = 'button';
-    button.className = `icon-action ${className}`;
-    button.onclick = action;
+export function createActionIcon(icon: ActionIcon): SVGSVGElement {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('aria-hidden', 'true');
     const path = document.createElementNS(svg.namespaceURI, 'path');
     path.setAttribute('d', icons[icon]);
     svg.append(path);
+    return svg;
+}
+
+export function setActionLabel(button: HTMLButtonElement, label: string): void {
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    button.querySelector('.action-label')!.textContent = label;
+}
+
+export function actionButton(label: string, icon: ActionIcon, action: () => void, className = ''): HTMLButtonElement {
+    const button = element('button');
+    button.type = 'button';
+    button.className = `icon-action ${className}`;
+    button.onclick = action;
     const text = element('span');
     text.className = 'action-label';
-    button.append(svg, text);
+    button.append(createActionIcon(icon), text);
     setActionLabel(button, label);
     return button;
 }

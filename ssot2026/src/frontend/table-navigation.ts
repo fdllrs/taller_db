@@ -1,8 +1,11 @@
 import type {EntityNamesResponse} from '../backend/browser-contract.js';
-import {element} from './dom.js';
+import {createNavLink, entityHref, setNavLinkActive} from './nav-link.js';
 import {observeSheetLayout} from './sheet-layout.js';
 
-export function createTableNavigation(select: (name: string) => void) {
+export function createTableNavigation(
+    select: (name: string) => void,
+    hrefFor: (name: string) => string = entityHref,
+) {
     const toggle = document.querySelector<HTMLButtonElement>('#open-tables')!;
     const panel = document.querySelector<HTMLDialogElement>('#tables-panel')!;
     const search = document.querySelector<HTMLInputElement>('#table-search')!;
@@ -23,19 +26,18 @@ export function createTableNavigation(select: (name: string) => void) {
             toggle.hidden = entries.length === 0;
             search.value = '';
             panel.close();
-            list.replaceChildren(...entries.map(({name, label}) => {
-                const button = element('button', label);
-                button.type = 'button';
-                button.dataset['entity'] = name;
-                button.onclick = () => select(name);
-                return button;
-            }));
+            list.replaceChildren(...entries.map(({name, label}) => createNavLink({
+                href: hrefFor(name),
+                label,
+                dataset: {entity: name},
+                onNavigate: () => select(name),
+            })));
             layout();
         },
         activate(name: string) {
             for (const item of list.children) {
-                const button = item as HTMLButtonElement;
-                button.setAttribute('aria-current', String(button.dataset['entity'] === name));
+                const link = item as HTMLAnchorElement;
+                setNavLinkActive(link, link.dataset['entity'] === name);
             }
             if (panel.matches(':modal')) panel.close();
             layout();

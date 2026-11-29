@@ -5,7 +5,7 @@ import {SignJWT, decodeJwt} from 'jose';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
 import {hashPassword, verifyPassword, createRecoveryCodes, hashRecoveryCode} from '../dist/backend/credentials.js';
-import {myContext} from '../dist/backend/system.js';
+import {exampleSystem, myContext} from '../dist/backend/system.js';
 import {entityResult} from './helpers/entity-result.mjs';
 
 const secret = 'test-only-signing-key-with-at-least-32-bytes';
@@ -16,9 +16,9 @@ const passwordHash = await hashPassword(password);
 async function start(t, query = async sql => sql.startsWith('WITH stats') ? entityResult([user]) : {rows: [user], rowCount: 1}, connect) {
     const app = express();
     const pool = {query, connect};
-    const auth = createAuthentication(pool, secret);
-    registerAuthApi(app, pool, auth);
-    registerEntityApi(app, pool, auth);
+    const auth = createAuthentication(exampleSystem, pool, secret);
+    registerAuthApi(exampleSystem, app, pool, auth);
+    registerEntityApi(exampleSystem, app, pool, auth);
     const server = await new Promise(resolve => {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });
@@ -51,8 +51,8 @@ test('passwords are salted, verifiable and never stored as plaintext; recovery c
 });
 
 test('JWT configuration rejects a missing/short signing secret', () => {
-    assert.throws(() => createAuthentication({}, ''), /JWT_SECRET/);
-    assert.throws(() => createAuthentication({}, 'short'), /JWT_SECRET/);
+    assert.throws(() => createAuthentication(exampleSystem, {}, ''), /JWT_SECRET/);
+    assert.throws(() => createAuthentication(exampleSystem, {}, 'short'), /JWT_SECRET/);
 });
 
 test('password inputs use the type behaviour and report validation problems under the public input name', async t => {

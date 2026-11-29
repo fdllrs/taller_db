@@ -1,49 +1,77 @@
 import express, {type Express} from 'express';
 import type {Pool} from 'pg';
-import {completeEntity, instanceProblems, type EntityInfo} from 'system-definition';
 import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
-import {myContext, myEntities, entityLabels} from './system.js';
+import {
+    completeSystemEntity,
+    systemSchema,
+    validateFields,
+    type AppContext,
+    type AppEntityInfo,
+    type AppFieldInfo,
+    type AppSystem,
+    type EntityName,
+} from './app-system.js';
 import {browsing} from './browsing.js';
-import {inputConstraints} from './value-types.js';
 import {readQuery, queryEntity} from './entity-query.js';
-import type {EntityName} from './api-contract.js';
-import type {ApiError, DeleteDependencyBlocker, DeleteDependencyCheck, EntityForeignKey, EntityNamesResponse, EntityResponse} from './api-contract.js';
+import type {
+    ApiError,
+    DeleteDependencyBlocker,
+    DeleteDependencyCheck,
+    EntityForeignKey,
+    EntityNamesResponse,
+    EntityResponse,
+    EntityRow,
+    FieldValue,
+} from './browser-contract.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import type {Authentication} from './auth.js';
 import {allowedFields} from './column-security.js';
 import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 
-function readRow(fields: EntityInfo<typeof myContext>['fields'], value: unknown): Record<string, unknown> {
+function readRow(context: AppContext, fields: Readonly<Record<string, AppFieldInfo>>, value: unknown): Record<string, unknown> {
     const row = readObject(value, Object.keys(fields));
-    const problems = instanceProblems(myContext, fields, row);
+    const problems = validateFields(context, fields, row);
     if (problems.length) throw new ApiFailure(400, problems.map(p => `${p.field}: ${p.messageKey}`).join('; '), problems);
     return row;
 }
 
-export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'connect'>, auth: Authentication,
-    publish: (name: EntityName) => void = () => {}): void {
+export function registerEntityApi<S extends AppSystem>(
+    system: S,
+    app: Express,
+    pool: Pick<Pool, 'query' | 'connect'>,
+    auth: Authentication,
+    publish: (name: EntityName<S>) => void = () => {},
+): void {
+    const schema = systemSchema(system);
     const router = express.Router();
-    const entities = new Map<EntityName, EntityInfo<typeof myContext>>(Object.values(myEntities)
-        .map(definition => [definition.name, completeEntity(myContext, definition)]));
+    const entities = new Map<string, AppEntityInfo>(Object.values(system.entities)
+        .map(definition => [definition.name, completeSystemEntity(system.context, definition)]));
+    const labelOf = (name: string): string => {
+        const label = system.entityLabels[name];
+        if (label === undefined) throw new Error(`Falta la etiqueta para la entidad "${name}".`);
+        return label;
+    };
+    const discovery: EntityNamesResponse = Object.values(system.entities).map(({name}) => ({name, label: labelOf(name)}));
     router.use(auth.requireUser);
     router.use(express.json({limit: '64kb'}));
     router.get('/', (_req, res) => {
-        res.json(Object.values(myEntities).map(({name}) => ({name, label: entityLabels[name]})) satisfies EntityNamesResponse);
+        res.json(discovery);
     });
-    for (const definition of Object.values(myEntities)) {
+    for (const definition of Object.values(system.entities)) {
         const entity = entities.get(definition.name)!;
+        const entityLabel = labelOf(entity.name);
         const readable = allowedFields(entity, 'read');
         const writable = allowedFields(entity, 'write');
         const readNames = Object.keys(readable);
-        const table = entityTable(entity.name);
+        const table = entityTable(entity.name, schema);
         const keys = Object.fromEntries(entity.pk.map(name => [name, entity.fields[name]!]));
         const columns = Object.values(readable).filter(field => field.visible)
-            .map(({name, label, type, nullable, writable}) => ({name, label, type, nullable, writable, constraints: inputConstraints[type]}));
+            .map(({name, label, type, nullable, writable, inputConstraints: constraints}) => ({name, label, type, nullable, writable, constraints}));
         const inputs = Object.values(writable).map(({inputName: name, inputType: type, inputConstraints: constraints, label, nullable, transform}) => ({
             name, label, type, nullable, constraints, optionalOnUpdate: transform === 'password',
         }));
-        const foreignKeys = Object.entries(entity.fks).flatMap(([name, fk]) => {
-            const target = entities.get(fk.entity as EntityName)!;
+        const foreignKeys: EntityForeignKey[] = Object.entries(entity.fks).flatMap(([name, fk]) => {
+            const target = entities.get(fk.entity)!;
             const targetReadable = allowedFields(target, 'read');
             const pairs = Object.entries(fk.fields);
             if (!pairs.every(([source, destination]) => writable[source] && targetReadable[destination])) return [];
@@ -51,10 +79,10 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                 fields: Object.fromEntries(pairs.map(([source, destination]) => [writable[source]!.inputName, destination])),
                 displayFields: [...new Set([...pairs.map(([, destination]) => destination),
                     ...Object.values(targetReadable).filter(field => field.isName).map(field => field.name)])],
-            } as EntityForeignKey];
+            }];
         });
         const keyValues = (key: unknown) => {
-            const row = readRow(keys, key);
+            const row = readRow(system.context, keys, key);
             return entity.pk.map(name => row[name]);
         };
         const where = (offset = 0) => entity.pk.map((name, i) => `${quote(name)} = $${offset + i + 1}`).join(' AND ');
@@ -78,7 +106,7 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
             executor: Pick<Pool, 'query'>,
         ): Promise<DeleteDependencyBlocker[]> => {
             const blockers: DeleteDependencyBlocker[] = [];
-            for (const dependentDefinition of Object.values(myEntities)) {
+            for (const dependentDefinition of Object.values(system.entities)) {
                 const dependent = entities.get(dependentDefinition.name)!;
                 for (const [relationship, foreignKey] of Object.entries(dependent.fks)) {
                     if (foreignKey.entity !== entity.name) continue;
@@ -87,9 +115,9 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                         `dependent.${quote(source)} = target.${quote(target)}`).join(' AND ');
                     const dependentKeys = dependent.pk.map(name => `dependent.${quote(name)}`).join(', ');
                     const keyOrder = dependent.pk.map(quote).join(', ');
-                    const result = await executor.query<{count: number | string; keys: Record<string, unknown>[]}>(
+                    const result = await executor.query<{count: number | string; keys: Record<string, NonNullable<FieldValue>>[]}>(
                         `WITH matching AS (` +
-                        `SELECT DISTINCT ${dependentKeys} FROM ${entityTable(dependent.name)} AS dependent ` +
+                        `SELECT DISTINCT ${dependentKeys} FROM ${entityTable(dependent.name, schema)} AS dependent ` +
                         `JOIN ${table} AS target ON ${join} WHERE ${whereKeys(rows, 'target.')}) ` +
                         `SELECT (SELECT count(*)::int FROM matching) AS count, ` +
                         `COALESCE((SELECT json_agg(to_jsonb(sample)) FROM (` +
@@ -98,14 +126,14 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                     );
                     const count = Number(result.rows[0]?.count ?? 0);
                     if (count > 0) {
-                        const keys = result.rows[0]?.keys;
-                        if (!keys) throw new Error(`Database did not return dependent keys for ${dependent.name}.${relationship}`);
+                        const foundKeys = result.rows[0]?.keys;
+                        if (!foundKeys) throw new Error(`Database did not return dependent keys for ${dependent.name}.${relationship}`);
                         blockers.push({
                             entity: dependentDefinition.name,
                             relationship,
                             count,
-                            keys,
-                        } as DeleteDependencyBlocker);
+                            keys: foundKeys,
+                        });
                     }
                 }
             }
@@ -143,7 +171,7 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                 if (deleted.rowCount !== rows.length) throw new ApiFailure(404, 'Una o más filas seleccionadas ya no existen.');
                 await client.query('COMMIT');
                 transactionStarted = false;
-                publish(definition.name);
+                publish(definition.name as EntityName<S>);
                 res.sendStatus(204);
             } catch (error) {
                 if (transactionStarted) await client.query('ROLLBACK');
@@ -160,39 +188,40 @@ export function registerEntityApi(app: Express, pool: Pick<Pool, 'query' | 'conn
                     if (typeof parameters['query'] !== 'string') throw new ApiFailure(400, 'Consulta inválida.');
                     try { input = JSON.parse(parameters['query']); } catch { throw new ApiFailure(400, 'Consulta inválida.'); }
                 }
-                const result = await queryEntity(pool, entity.name, readable, entity.pk, readQuery(input, readable));
-                const rows = result.rows.map(row => {
+                const result = await queryEntity(system, pool, entity.name, readable, entity.pk, readQuery(system.context, input, readable));
+                const rows: EntityRow[] = result.rows.map(row => {
                     const projected = Object.fromEntries(readNames.map(name => [name, row[name]]));
-                    if (readNames.some(name => !Object.hasOwn(row, name)) || instanceProblems(myContext, readable, projected).length) {
+                    if (readNames.some(name => !Object.hasOwn(row, name)) || validateFields(system.context, readable, projected).length) {
                         throw new Error(`Database row does not match the SSOT for ${entity.name}`);
                     }
-                    return projected;
+                    return projected as EntityRow;
                 });
-                res.json({name: entity.name, label: entityLabels[definition.name], browsing, pk: entity.pk, columns, inputs, foreignKeys,
-                    ...result, rows} as EntityResponse);
+                const payload: EntityResponse = {name: entity.name, label: entityLabel, browsing, pk: entity.pk, columns, inputs, foreignKeys,
+                    ...result, rows};
+                res.json(payload);
             })
             .post(async (req, res) => {
-                const row = await prepareEntityWrite(entity, req.body, 'create');
-                await insertPreparedRow(pool, entity, row);
-                publish(definition.name);
+                const row = await prepareEntityWrite(system.context, entity, req.body, 'create');
+                await insertPreparedRow(pool, entity, row, schema);
+                publish(definition.name as EntityName<S>);
                 res.sendStatus(204);
             })
             .put(async (req, res) => {
                 const body = readObject(req.body, ['key', 'row', 'version']);
                 if (typeof body['version'] !== 'string' || !/^\d+$/.test(body['version'])) throw new ApiFailure(400, 'Falta la versión del registro.');
                 const key = keyValues(body['key']);
-                const row = await prepareEntityWrite(entity, body['row'], 'update');
+                const row = await prepareEntityWrite(system.context, entity, body['row'], 'update');
                 const names = Object.keys(row);
                 const result = await pool.query(`UPDATE ${table} SET ${names.map((name, i) => `${quote(name)} = $${i + 1}`).join(', ')} WHERE ${where(names.length)} AND xmin::text = $${names.length + key.length + 1}`, [...names.map(name => row[name]), ...key, body['version']]);
                 if (!result.rowCount) throw new ApiFailure(409, 'Otra persona cambió o eliminó este registro. Tu borrador se conservó; revisá los datos actuales antes de volver a guardar.');
-                publish(definition.name);
+                publish(definition.name as EntityName<S>);
                 res.sendStatus(204);
             })
             .delete(async (req, res) => {
                 const key = keyValues(req.body);
                 const result = await pool.query(`DELETE FROM ${table} WHERE ${where()}`, key);
                 if (!result.rowCount) throw new ApiFailure(404, 'El registro ya no existe.');
-                publish(definition.name);
+                publish(definition.name as EntityName<S>);
                 res.sendStatus(204);
             });
     }

@@ -1,10 +1,16 @@
 // Public protocol: table names and field names are discovered through the API.
 import type {Problem} from 'system-definition';
-import type {appTypeDefs, InputConstraints} from './value-types.js';
+
+export type InputConstraints = {
+    minLength: number | null;
+    maxLength: number | null;
+    minimum?: number;
+    options?: readonly string[];
+};
 
 export type EntityName = string;
-export type FieldType = keyof typeof appTypeDefs;
-export type FieldValue = (typeof appTypeDefs)[FieldType]['tsType'] | null;
+export type FieldType = string;
+export type FieldValue = string | number | boolean | null;
 export type EntityRow = Record<string, FieldValue>;
 export type EntityKey = Record<string, NonNullable<FieldValue>>;
 export type EntityCreate = EntityRow;

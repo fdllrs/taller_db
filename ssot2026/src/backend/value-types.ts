@@ -1,18 +1,15 @@
 import {boxType, commonTypeBehaviours, commonTypeDefs, notParsed, parsed, type TypeBehaviour, type TypeProvider} from 'system-definition';
+import type {InputConstraints} from './browser-contract.js';
+export type {InputConstraints} from './browser-contract.js';
 
-const regularidadValues = ['Libre', 'Regular'] as const;
-const cuatrimestreValues = ['1C', '2C'] as const;
-
-export const appTypeDefs = {
+export const baseTypeDefs = {
     ...commonTypeDefs,
     posInteger: {...commonTypeDefs.integer, minimum: 1},
-    regularidad: {tsType: boxType<typeof regularidadValues[number]>(), values: regularidadValues},
-    cuatrimestre: {tsType: boxType<typeof cuatrimestreValues[number]>(), values: cuatrimestreValues},
     password: {...commonTypeDefs.text, minLength: 12, maxLength: 128},
 };
 
-const posIntegerBehaviour: TypeBehaviour<number> = {
-    check: (value): value is number => commonTypeBehaviours.integer.check(value) && value >= appTypeDefs.posInteger.minimum,
+export const posIntegerBehaviour: TypeBehaviour<number> = {
+    check: (value): value is number => commonTypeBehaviours.integer.check(value) && value >= baseTypeDefs.posInteger.minimum,
     deserialize: text => {
         const result = commonTypeBehaviours.integer.deserialize(text);
         return result.ok && posIntegerBehaviour.check(result.value) ? result : notParsed('type.posInteger');
@@ -20,7 +17,7 @@ const posIntegerBehaviour: TypeBehaviour<number> = {
     serialize: commonTypeBehaviours.integer.serialize,
 };
 
-function enumBehaviour<T extends readonly string[]>(values: T, name: string): TypeBehaviour<T[number]> {
+export function enumBehaviour<T extends readonly string[]>(values: T, name: string): TypeBehaviour<T[number]> {
     const check = (value: unknown): value is T[number] => typeof value === 'string' && values.includes(value);
     return {
         check,
@@ -31,32 +28,43 @@ function enumBehaviour<T extends readonly string[]>(values: T, name: string): Ty
 
 export const passwordBehaviour: TypeBehaviour<string> = {
     check: (value): value is string => typeof value === 'string' &&
-        value.length >= appTypeDefs.password.minLength && value.length <= appTypeDefs.password.maxLength,
+        value.length >= baseTypeDefs.password.minLength && value.length <= baseTypeDefs.password.maxLength,
     deserialize: text => passwordBehaviour.check(text) ? parsed(text) : notParsed('type.password'),
     serialize: value => value,
 };
 
-export const appTypeBehaviours = {
+export const baseTypeBehaviours = {
     ...commonTypeBehaviours,
     posInteger: posIntegerBehaviour,
-    regularidad: enumBehaviour(appTypeDefs.regularidad.values, 'regularidad'),
-    cuatrimestre: enumBehaviour(appTypeDefs.cuatrimestre.values, 'cuatrimestre'),
     password: passwordBehaviour,
-} satisfies TypeProvider<typeof appTypeDefs>;
+} satisfies TypeProvider<typeof baseTypeDefs>;
 
-export type InputConstraints = {
-    minLength: number | null;
-    maxLength: number | null;
-    minimum?: number;
-    options?: readonly string[];
-};
-
-export const inputConstraints = {
+export const baseInputConstraints = {
     text: {minLength: null, maxLength: null},
     integer: {minLength: null, maxLength: null},
     boolean: {minLength: null, maxLength: null},
-    posInteger: {minLength: null, maxLength: null, minimum: appTypeDefs.posInteger.minimum},
+    posInteger: {minLength: null, maxLength: null, minimum: baseTypeDefs.posInteger.minimum},
+    password: {minLength: baseTypeDefs.password.minLength, maxLength: baseTypeDefs.password.maxLength},
+} satisfies Record<keyof typeof baseTypeDefs, InputConstraints>;
+
+// Example academic system types kept for ssot2026's built-in test fixture.
+const regularidadValues = ['Libre', 'Regular'] as const;
+const cuatrimestreValues = ['1C', '2C'] as const;
+
+export const appTypeDefs = {
+    ...baseTypeDefs,
+    regularidad: {tsType: boxType<typeof regularidadValues[number]>(), values: regularidadValues},
+    cuatrimestre: {tsType: boxType<typeof cuatrimestreValues[number]>(), values: cuatrimestreValues},
+};
+
+export const appTypeBehaviours = {
+    ...baseTypeBehaviours,
+    regularidad: enumBehaviour(appTypeDefs.regularidad.values, 'regularidad'),
+    cuatrimestre: enumBehaviour(appTypeDefs.cuatrimestre.values, 'cuatrimestre'),
+} satisfies TypeProvider<typeof appTypeDefs>;
+
+export const inputConstraints = {
+    ...baseInputConstraints,
     regularidad: {minLength: null, maxLength: null, options: appTypeDefs.regularidad.values},
     cuatrimestre: {minLength: null, maxLength: null, options: appTypeDefs.cuatrimestre.values},
-    password: {minLength: appTypeDefs.password.minLength, maxLength: appTypeDefs.password.maxLength},
 } satisfies Record<keyof typeof appTypeDefs, InputConstraints>;

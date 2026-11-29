@@ -1,6 +1,5 @@
-import type {EntityInfo} from 'system-definition';
-import type {myContext} from './system.js';
+import type {AppEntityInfo, AppFieldInfo} from './app-system.js';
 
-export function allowedFields(entity: EntityInfo<typeof myContext>, operation: 'read' | 'write'): EntityInfo<typeof myContext>['fields'] {
+export function allowedFields(entity: AppEntityInfo, operation: 'read' | 'write'): Record<string, AppFieldInfo> {
     return Object.fromEntries(Object.entries(entity.fields).filter(([, field]) => operation === 'read' ? field.readable : field.writable));
 }

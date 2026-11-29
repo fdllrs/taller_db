@@ -1,16 +1,20 @@
-import type {Express, Response, Request} from 'express';
+import type {Express, Request, Response} from 'express';
+import type {AppSystem, AuthSessionSystem, EntityName} from './app-system.js';
 import type {Authentication} from './auth.js';
-import type {EntityName} from './api-contract.js';
 import {apiErrorHandler} from './api-errors.js';
-import {authenticationEntity} from './system.js';
 
 // The app runs one HTTP process. Only invalidation names, never row data, travel here.
-export function registerEntityEvents(app: Express, auth: Authentication) {
+export function registerEntityEvents<S extends AppSystem>(
+    system: S & AuthSessionSystem<S>,
+    app: Express,
+    auth: Authentication,
+): (name: EntityName<S>) => void {
+    const authEntity: EntityName<S> = system.authenticationEntity;
     const clients = new Set<Response>();
-    const publish = (name: EntityName) => {
+    const publish = (name: EntityName<S>) => {
         for (const client of clients) {
             client.write(`data: ${JSON.stringify(name)}\n\n`);
-            if (name === authenticationEntity) client.end();
+            if (name === authEntity) client.end();
         }
     };
     app.get('/api/events', auth.requireUser, (_req: Request, res: Response) => {
@@ -27,7 +31,7 @@ export function registerEntityEvents(app: Express, auth: Authentication) {
     }, apiErrorHandler);
     // Authentication operations can change the same users exposed by the CRUD API.
     app.use('/api/auth', (req, res, next) => {
-        res.on('finish', () => { if (req.method === 'POST' && req.path !== '/login' && res.statusCode < 300) publish(authenticationEntity); });
+        res.on('finish', () => { if (req.method === 'POST' && req.path !== '/login' && res.statusCode < 300) publish(authEntity); });
         next();
     });
     return publish;

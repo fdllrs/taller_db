@@ -5,8 +5,6 @@ const typeNames: Readonly<Record<string, string>> = {
     text: 'texto',
     integer: 'un número entero',
     posInteger: 'un número entero mayor que 0',
-    regularidad: 'una opción de la lista',
-    cuatrimestre: 'una opción de la lista',
     boolean: 'verdadero o falso',
     password: 'una contraseña válida',
 };

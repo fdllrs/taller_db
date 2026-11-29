@@ -72,6 +72,25 @@ export {
     verifyPassword,
 } from './credentials.js';
 export {createMigrationAuthoring} from './migration-authoring.js';
+export {
+    canonicalizeSqlDump,
+    DEFAULT_RESTRICT_KEY,
+    diffCanonicalSql,
+    dumpDatabaseSchema,
+    verifyMigrations,
+    type CanonicalDiffResult,
+    type CleanBaselineSource,
+    type DiffLabels,
+    type DumpDatabaseSchemaOptions,
+    type MigrationVerificationResult,
+    type VerifyMigrationsOptions,
+} from './migration-verify.js';
+export {
+    parseVerifyMigrationsArgs,
+    runVerifyMigrationsCli,
+    type VerifyMigrationsCliDefaults,
+    type VerifyMigrationsCliIo,
+} from './verify-migrations.js';
 export {createDatabasePool, databaseConfig, databaseSettings, withDatabaseTimezone} from './database.js';
 export {
     baseInputConstraints,

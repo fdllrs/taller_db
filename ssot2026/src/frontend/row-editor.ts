@@ -1,5 +1,6 @@
 import type {EntityResponse, EntityRow} from '../backend/browser-contract.js';
 import type {Problem} from 'system-definition';
+import {createFkCombobox, type FkComboboxHandle} from './fk-combobox.js';
 import {createReferenceFields} from './foreign-keys.js';
 import type {LoadedReferenceSource} from './reference-sources.js';
 import {createReferenceEditors} from './reference-editor.js';
@@ -17,25 +18,14 @@ export function createRowEditor(entity: EntityResponse, sources: readonly Loaded
     const remote = sources.some(source => source.target.window.kind === 'page');
     const remoteReaders = remote ? createReferenceEditors(entity, sources, values, active) : [];
     const references = createReferenceFields(remote ? [] : sources, values);
-    const controls = new Map<string, HTMLSelectElement>();
+    const controls = new Map<string, FkComboboxHandle>();
     const refreshReferences = () => {
-        for (const [name, input] of controls) {
-            const options = references.options(name);
-            const empty = new Option(input.required ? 'Elegí una opción…' : 'Ninguna', '');
-            input.replaceChildren(empty);
-            input.title = options.length ? '' : 'No hay opciones compatibles con la selección actual.';
-            options.forEach((option, index) => input.add(new Option(option.label, String(index + 1))));
+        for (const [name, combobox] of controls) {
+            const options = references.editableOptions(name);
             const selectedKey = references.selection(name);
-            const selected = options.findIndex(option => option.key === selectedKey);
-            input.value = selected < 0 ? '' : String(selected + 1);
-            const unavailable = selected < 0 && references.group(name)!.fields.some(field => references.value(field) !== null);
-            input.setCustomValidity(unavailable ? 'Seleccioná una referencia disponible.' : '');
-            if (unavailable) {
-                const option = new Option('Referencia no disponible', 'unavailable');
-                option.disabled = true;
-                input.add(option);
-                input.value = option.value;
-            }
+            const selected = selectedKey !== null ? options.find(option => option.key === selectedKey) : undefined;
+            const unavailable = !selected && references.group(name)!.fields.some(field => references.value(field) !== null);
+            combobox.setOptions(options, selected ? selected.key : null, {unavailable});
         }
     };
     const rendered = new Set<string>();
@@ -52,23 +42,27 @@ export function createRowEditor(entity: EntityResponse, sources: readonly Loaded
             if (rendered.has(group.name)) return [];
             rendered.add(group.name);
             const columns = group.fields.map(name => entity.inputs.find(input => input.name === name)!);
-            const input = element('select');
-            input.id = `field-${id}-${group.name}`;
-            input.name = group.name;
-            input.required = !columns.every(column => column.nullable);
-            controls.set(group.name, input);
-            input.onchange = () => {
-                const option = input.value === '' ? null : references.options(group.name)[Number(input.value) - 1]!;
-                references.change(group.name, option?.value ?? null, option?.key);
-                refreshReferences();
-            };
-            const label = element('label', columns.map(column => column.label).join(' / '));
-            label.htmlFor = input.id;
+            const labelText = columns.map(column => column.label).join(' / ');
+            const required = !columns.every(column => column.nullable);
+            const combobox = createFkCombobox({
+                id: `field-${id}-${group.name}`,
+                name: group.name,
+                label: labelText,
+                required,
+                onSelect: option => {
+                    const chosen = option ? references.editableOptions(group.name).find(candidate => candidate.key === option.key) : undefined;
+                    references.change(group.name, chosen?.value ?? null, chosen?.key);
+                    refreshReferences();
+                },
+            });
+            controls.set(group.name, combobox);
+            const label = element('label', labelText);
+            label.htmlFor = combobox.input.id;
             const field = element('div');
             field.className = 'field';
             const error = element('span');
             error.className = 'field-error';
-            field.append(label, input, error);
+            field.append(label, combobox.element, error);
             return [{label: label.textContent!, field, names: group.fields, error, read: () => group.fields.map(name => [name, references.value(name)] as const)}];
         }
         const editor = createValueField(column, values[column.name], !!row && column.optionalOnUpdate);

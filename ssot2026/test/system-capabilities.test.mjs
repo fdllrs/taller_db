@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {completeCoreField, defineEntities, defineEntity, defineRecord, defineTypes, sqlTypes, withRecords} from 'system-definition';
+import {boxType, completeCoreField, defineEntities, defineEntity, defineRecord, defineTypes, notParsed, parsed, sqlTypes, withRecords} from 'system-definition';
 import {
     ApiFailure,
     baseInputConstraints,
@@ -409,4 +409,131 @@ test('withDatabaseTimezone configures session timezone cleanly and rejects inval
     for (const invalid of ['', ' ', 'UTC -c log_statement=all', "UTC'; DROP TABLE x; --"]) {
         assert.throws(() => withDatabaseTimezone(base, invalid), /Zona horaria inválida/);
     }
+});
+
+test('fromSql decodes SQL representations on entity reads and delete-check keys while still validating SSOT rules', async t => {
+    const isShortTime = value => typeof value === 'string' && /^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/.test(value);
+    const shortTimeBehaviour = {
+        check: isShortTime,
+        deserialize: text => isShortTime(text) ? parsed(text) : notParsed('type.shortTime'),
+        serialize: value => value,
+    };
+    const customTypes = {
+        ...baseTypeDefs,
+        shortTime: {tsType: boxType()},
+    };
+    const customConstraints = {
+        ...baseInputConstraints,
+        shortTime: {minLength: 5, maxLength: 5, placeholder: 'HH:MM'},
+    };
+    const types = defineTypes({
+        types: customTypes,
+        behaviours: {...baseTypeBehaviours, shortTime: shortTimeBehaviour},
+        completeField: (fieldDef, name) => ({
+            ...completeCoreField(fieldDef, name),
+            isName: fieldDef.isName ?? false,
+            label: fieldDef.label ?? name,
+            description: fieldDef.description ?? '',
+            maxLength: fieldDef.maxLength ?? 100,
+            readable: fieldDef.readable ?? true,
+            visible: fieldDef.visible ?? true,
+            writable: fieldDef.writable ?? true,
+            inputName: fieldDef.inputName ?? name,
+            inputType: fieldDef.inputType ?? fieldDef.type,
+            inputConstraints: customConstraints[fieldDef.inputType ?? fieldDef.type],
+            transform: fieldDef.transform ?? null,
+            onCreate: fieldDef.onCreate ?? null,
+            onUpdate: fieldDef.onUpdate ?? null,
+            onPasswordChange: fieldDef.onPasswordChange ?? null,
+        }),
+    });
+    const usuario = defineRecord(types, {
+        id: {type: 'text', nullable: false, writable: false, visible: false, onCreate: 'uuid'},
+        usuario: {type: 'text', label: 'Usuario', nullable: false, transform: 'username'},
+        contrasena_hash: {type: 'text', nullable: false, readable: false, inputName: 'contrasena', inputType: 'password', transform: 'password'},
+        recuperacion_hashes: {type: 'text', nullable: false, readable: false, writable: false, onCreate: 'empty-array', onPasswordChange: 'empty-array'},
+        version_sesion: {type: 'text', nullable: false, readable: false, writable: false, onCreate: 'uuid', onUpdate: 'uuid'},
+    });
+    const room = defineRecord(types, {
+        code: {type: 'text', nullable: false},
+        name: {type: 'text', nullable: false, isName: true},
+    });
+    const schedule = defineRecord(types, {
+        room: {type: 'text', nullable: false},
+        starts_at: {type: 'shortTime', nullable: false},
+        ends_at: {type: 'shortTime', nullable: true},
+    });
+    const context = withRecords(types, {usuario, room, schedule});
+    const usuarios = defineEntity(context, {name: 'usuarios', record: 'usuario', pk: ['id'], uks: {usuario_unico: ['usuario']}});
+    const rooms = defineEntity(context, {name: 'rooms', record: 'room', pk: ['code']});
+    const schedules = defineEntity(context, {
+        name: 'schedules',
+        record: 'schedule',
+        pk: ['room', 'starts_at'],
+        fks: {room: {entity: 'rooms', fields: {room: 'code'}}},
+    });
+    let decoderCalls = 0;
+    const system = defineAppSystem({
+        context,
+        entities: defineEntities({usuarios, rooms, schedules}),
+        entityLabels: {usuarios: 'Usuarios', rooms: 'Salas', schedules: 'Horarios'},
+        authenticationEntity: 'usuarios',
+        sqlMapping: {
+            text: sqlTypes.text,
+            integer: sqlTypes.integer,
+            boolean: sqlTypes.boolean,
+            posInteger: sqlTypes.integer,
+            password: sqlTypes.text,
+            shortTime: sqlTypes.time,
+        },
+        fromSql: {
+            shortTime: value => {
+                decoderCalls++;
+                return typeof value === 'string' && /^(\d{2}:\d{2}):00$/.test(value) ? value.slice(0, 5) : value;
+            },
+        },
+    });
+
+    const user = {id: 'u-1', usuario: 'admin', version_sesion: 'v-1'};
+    let returnedRows = [
+        {room: 'r1', starts_at: '19:30:00', ends_at: '24:00:00'},
+        {room: 'r1', starts_at: '09:00:00', ends_at: null},
+    ];
+    const pool = {
+        async query(sql) {
+            if (sql.includes('FROM "ssot"."usuarios"')) return {rows: [user]};
+            if (sql.startsWith('WITH stats')) return entityResult(returnedRows);
+            if (sql.startsWith('WITH matching')) {
+                return {rows: [{count: 1, keys: [{room: 'r1', starts_at: '19:30:00'}]}]};
+            }
+            throw new Error(`Unexpected SQL: ${sql}`);
+        },
+        connect: async () => { throw new Error('Unexpected connect'); },
+    };
+    const {base, auth} = await startCustomApp(t, system, pool);
+    const {token} = await auth.issueToken(user);
+
+    const list = await fetch(`${base}/api/entities/schedules`, {headers: {Authorization: `Bearer ${token}`}});
+    assert.equal(list.status, 200);
+    const body = await list.json();
+    assert.deepEqual(body.rows, [
+        {room: 'r1', starts_at: '19:30', ends_at: '24:00'},
+        {room: 'r1', starts_at: '09:00', ends_at: null},
+    ]);
+    assert.equal(decoderCalls, 3);
+
+    const check = await fetch(`${base}/api/entities/rooms/delete-check`, {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json', Authorization: `Bearer ${token}`},
+        body: JSON.stringify({keys: [{code: 'r1'}]}),
+    });
+    assert.equal(check.status, 200);
+    assert.deepEqual(await check.json(), {
+        blockers: [{entity: 'schedules', relationship: 'room', count: 1, keys: [{room: 'r1', starts_at: '19:30'}]}],
+    });
+
+    // Corrupt SQL value still fails SSOT validation after decoding.
+    returnedRows = [{room: 'r1', starts_at: '19:30:15', ends_at: null}];
+    const corrupt = await fetch(`${base}/api/entities/schedules`, {headers: {Authorization: `Bearer ${token}`}});
+    assert.equal(corrupt.status, 500);
 });

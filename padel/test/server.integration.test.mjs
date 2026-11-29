@@ -1,0 +1,225 @@
+import assert from 'node:assert/strict';
+import {execFile} from 'node:child_process';
+import test from 'node:test';
+import {promisify} from 'node:util';
+import {requireUser} from 'ssot2026';
+import {startPadelServer} from '../dist/server.js';
+import {withPadelDatabase} from './helpers/database.mjs';
+
+const execFileAsync = promisify(execFile);
+const TEST_SECRET = 'padel-test-jwt-secret-with-more-than-32-bytes';
+
+test('padel entrypoints do not execute side effects on import', async () => {
+    const {stdout} = await execFileAsync(
+        process.execPath,
+        [
+            '--input-type=module',
+            '-e',
+            "const s = await import('./dist/server.js'); const a = await import('./dist/create-admin.js'); const d = await import('./dist/load-data.js'); console.log(typeof s.startPadelServer, typeof a.createPadelAdmin, typeof d.loadPadelData);",
+        ],
+        {
+            env: {
+                PATH: process.env['PATH'] ?? '',
+                PGHOST: '127.0.0.1',
+                PGPORT: '1',
+                JWT_SECRET: '',
+            },
+        },
+    );
+    assert.equal(stdout.trim(), 'function function function');
+});
+
+test('padel sessions run in America/Argentina/Buenos_Aires, Admin manages Club+Canchas+Horario+Encargado, and non-Admin gets 403', async () => {
+    await withPadelDatabase(async ({config}) => {
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            adminCredentials: {username: 'admin_test', password: 'padel_admin_password_2026'},
+            extraRoutes: (app, _pool, auth) => {
+                app.get('/api/test-hook', requireUser(auth), (_req, res) => {
+                    res.json({hook: true});
+                });
+            },
+        });
+        try {
+            // 1. Verify PostgreSQL session runs in America/Argentina/Buenos_Aires.
+            const tz = (await started.pool.query(
+                `SELECT current_setting('TIMEZONE') AS tz, to_char(now(), 'OF') AS offset`,
+            )).rows[0];
+            assert.equal(tz.tz, 'America/Argentina/Buenos_Aires');
+            assert.equal(tz.offset, '-03');
+
+            const base = `http://127.0.0.1:${started.port}`;
+            const send = (path, method = 'GET', body, token) => fetch(`${base}${path}`, {
+                method,
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...(token ? {Authorization: `Bearer ${token}`} : {}),
+                },
+                ...(body === undefined ? {} : {body: JSON.stringify(body)}),
+            });
+
+            // Health endpoint works.
+            const health = await fetch(`${base}/health`);
+            assert.equal(health.status, 200);
+            assert.deepEqual(await health.json(), {ok: true});
+
+            // 2. Admin logs in and discovers all 12 entities.
+            const loginRes = await send('/api/auth/login', 'POST', {
+                usuario: 'admin_test',
+                contrasena: 'padel_admin_password_2026',
+            });
+            assert.equal(loginRes.status, 200);
+            const adminToken = (await loginRes.json()).token;
+
+            const discovery = await send('/api/entities', 'GET', undefined, adminToken);
+            assert.equal(discovery.status, 200);
+            const entityNames = (await discovery.json()).map(e => e.name).sort();
+            assert.equal(entityNames.length, 12);
+
+            // 3. Public registration creates a non-Admin Usuario (Jugador / future Encargado).
+            const regRes = await send('/api/auth/register', 'POST', {
+                usuario: 'encargado_uno',
+                contrasena: 'jugador_password_2026',
+            });
+            assert.equal(regRes.status, 201);
+            const regularToken = (await regRes.json()).token;
+
+            // Non-Admin can access /api/auth/me and custom extraRoutes guarded by requireUser.
+            assert.equal((await send('/api/auth/me', 'GET', undefined, regularToken)).status, 200);
+            assert.equal((await send('/api/test-hook', 'GET', undefined, regularToken)).status, 200);
+
+            // 4. Non-Admin receives 403 no_autorizado across padel generic CRUD & /api/events.
+            for (const [path, method, body] of [
+                ['/api/entities', 'GET', undefined],
+                ['/api/entities/clubes', 'GET', undefined],
+                ['/api/entities/clubes', 'POST', {club: 'x', nombre: 'X', provincia: 'caba', localidad: 'palermo'}],
+                ['/api/entities/clubes/delete-check', 'POST', {keys: [{club: 'x'}]}],
+                ['/api/entities/clubes/bulk-delete', 'POST', {keys: [{club: 'x'}]}],
+                ['/api/events', 'GET', undefined],
+            ]) {
+                const blocked = await send(path, method, body, regularToken);
+                assert.equal(blocked.status, 403, `${method} ${path}`);
+                const err = await blocked.json();
+                assert.equal(err.codigo, 'no_autorizado', `${method} ${path}`);
+            }
+
+            // 5. Admin creates Provincia, Localidad, Club, Canchas, Horario (incl. 19:30 & 24:00), Encargado, and Reserva.
+            assert.equal((await send('/api/entities/provincias', 'POST', {
+                provincia: 'caba',
+                nombre: 'Ciudad Autónoma de Buenos Aires',
+            }, adminToken)).status, 204);
+
+            assert.equal((await send('/api/entities/localidades', 'POST', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                nombre: 'Palermo',
+            }, adminToken)).status, 204);
+
+            assert.equal((await send('/api/entities/clubes', 'POST', {
+                club: 'club_norte',
+                nombre: 'Club Norte Pádel',
+                provincia: 'caba',
+                localidad: 'palermo',
+            }, adminToken)).status, 204);
+
+            assert.equal((await send('/api/entities/canchas', 'POST', {
+                club: 'club_norte',
+                cancha: 1,
+                nombre: 'Cancha Central',
+            }, adminToken)).status, 204);
+
+            assert.equal((await send('/api/entities/horarios', 'POST', {
+                club: 'club_norte',
+                dia_semana: 1,
+                apertura: '19:30',
+                cierre: '24:00',
+            }, adminToken)).status, 204);
+
+            assert.equal((await send('/api/entities/encargados_club', 'POST', {
+                club: 'club_norte',
+                usuario: 'encargado_uno',
+            }, adminToken)).status, 204);
+
+            assert.equal((await send('/api/entities/reservas', 'POST', {
+                club: 'club_norte',
+                cancha: 1,
+                fecha: '2026-12-10',
+                hora_inicio: '19:30',
+                titular: 'encargado_uno',
+                a_nombre_de: null,
+            }, adminToken)).status, 204);
+
+            // 6. Reading horarios & reservas via CRUD round-trips HH:MM (including 24:00) and YYYY-MM-DD cleanly.
+            const horariosRes = await send('/api/entities/horarios', 'GET', undefined, adminToken);
+            assert.equal(horariosRes.status, 200);
+            const horariosBody = await horariosRes.json();
+            assert.deepEqual(horariosBody.rows, [
+                {club: 'club_norte', dia_semana: 1, apertura: '19:30', cierre: '24:00'},
+            ]);
+
+            // Updating horario with optimistic lock works cleanly.
+            const putHorario = await send('/api/entities/horarios', 'PUT', {
+                key: {club: 'club_norte', dia_semana: 1},
+                row: {club: 'club_norte', dia_semana: 1, apertura: '18:00', cierre: '24:00'},
+                version: horariosBody.versions[0],
+            }, adminToken);
+            assert.equal(putHorario.status, 204);
+
+            const horariosAfter = await (await send('/api/entities/horarios', 'GET', undefined, adminToken)).json();
+            assert.deepEqual(horariosAfter.rows, [
+                {club: 'club_norte', dia_semana: 1, apertura: '18:00', cierre: '24:00'},
+            ]);
+
+            const reservasRes = await send('/api/entities/reservas', 'GET', undefined, adminToken);
+            assert.equal(reservasRes.status, 200);
+            assert.deepEqual((await reservasRes.json()).rows, [{
+                club: 'club_norte',
+                cancha: 1,
+                fecha: '2026-12-10',
+                hora_inicio: '19:30',
+                titular: 'encargado_uno',
+                a_nombre_de: null,
+            }]);
+
+            // Delete-check on cancha decodes dependent reserva PK hora_inicio as HH:MM.
+            const deleteCheck = await send('/api/entities/canchas/delete-check', 'POST', {
+                keys: [{club: 'club_norte', cancha: 1}],
+            }, adminToken);
+            assert.equal(deleteCheck.status, 200);
+            assert.deepEqual(await deleteCheck.json(), {
+                blockers: [{
+                    entity: 'reservas',
+                    relationship: 'cancha',
+                    count: 1,
+                    keys: [{club: 'club_norte', cancha: 1, fecha: '2026-12-10', hora_inicio: '19:30'}],
+                }],
+            });
+
+            // 7. Invalid hora_bloque, invalid fecha, and invalid horario rules are rejected with 400.
+            for (const badHorario of [
+                {club: 'club_norte', dia_semana: 2, apertura: '19:15', cierre: '23:00'},
+                {club: 'club_norte', dia_semana: 2, apertura: '19:00', cierre: '24:30'},
+                {club: 'club_norte', dia_semana: 2, apertura: '19:00', cierre: '25:00'},
+                {club: 'club_norte', dia_semana: 2, apertura: '22:00', cierre: '20:00'},
+                {club: 'club_norte', dia_semana: 8, apertura: '09:00', cierre: '20:00'},
+            ]) {
+                const res = await send('/api/entities/horarios', 'POST', badHorario, adminToken);
+                assert.equal(res.status, 400, JSON.stringify(badHorario));
+            }
+
+            for (const badReserva of [
+                {club: 'club_norte', cancha: 1, fecha: '2026-02-30', hora_inicio: '19:00', titular: 'encargado_uno', a_nombre_de: null},
+                {club: 'club_norte', cancha: 1, fecha: '2026-13-01', hora_inicio: '19:00', titular: 'encargado_uno', a_nombre_de: null},
+                {club: 'club_norte', cancha: 1, fecha: '2026-12-11', hora_inicio: '19:15', titular: 'encargado_uno', a_nombre_de: null},
+            ]) {
+                const res = await send('/api/entities/reservas', 'POST', badReserva, adminToken);
+                assert.equal(res.status, 400, JSON.stringify(badReserva));
+            }
+        } finally {
+            await started.close();
+        }
+    });
+});

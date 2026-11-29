@@ -17,7 +17,9 @@ const messages: Readonly<Record<string, (details: Problem['details']) => string>
 
 export function messageOf(problem: Problem, constraints?: EntityInputColumn['constraints']): string {
     if (problem.messageKey === 'field.notOfItsType' && constraints?.options?.length) {
-        return `Elegí una de estas opciones: ${constraints.options.join(', ')}.`;
+        return constraints.options.length <= 10
+            ? `Elegí una de estas opciones: ${constraints.options.join(', ')}.`
+            : 'Elegí una opción válida.';
     }
     return messages[problem.messageKey]?.(problem.details) ??
         (/^[\w.]+$/.test(problem.messageKey) ? 'El valor no es válido.' : problem.messageKey);

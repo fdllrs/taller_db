@@ -3,6 +3,7 @@ import type {Pool} from 'pg';
 import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
 import {
     completeSystemEntity,
+    decodeSqlValue,
     systemSchema,
     validateFields,
     type AppContext,
@@ -134,11 +135,17 @@ export function registerEntityApi<S extends AppSystem>(
                     if (count > 0) {
                         const foundKeys = result.rows[0]?.keys;
                         if (!foundKeys) throw new Error(`Database did not return dependent keys for ${dependent.name}.${relationship}`);
+                        const decodedKeys = foundKeys.map(keyRow =>
+                            Object.fromEntries(dependent.pk.map(name => [
+                                name,
+                                decodeSqlValue(system, dependent.fields[name]!.type, keyRow[name]),
+                            ])) as Record<string, NonNullable<FieldValue>>,
+                        );
                         blockers.push({
                             entity: dependentDefinition.name,
                             relationship,
                             count,
-                            keys: foundKeys,
+                            keys: decodedKeys,
                         });
                     }
                 }
@@ -196,7 +203,10 @@ export function registerEntityApi<S extends AppSystem>(
                 }
                 const result = await queryEntity(system, pool, entity.name, readable, entity.pk, readQuery(system.context, input, readable));
                 const rows: EntityRow[] = result.rows.map(row => {
-                    const projected = Object.fromEntries(readNames.map(name => [name, row[name]]));
+                    const projected = Object.fromEntries(readNames.map(name => [
+                        name,
+                        decodeSqlValue(system, readable[name]!.type, row[name]),
+                    ]));
                     if (readNames.some(name => !Object.hasOwn(row, name)) || validateFields(system.context, readable, projected).length) {
                         throw new Error(`Database row does not match the SSOT for ${entity.name}`);
                     }

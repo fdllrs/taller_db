@@ -5,9 +5,16 @@ type Column = EntityInputColumn;
 type Value = FieldValue;
 type Editor = {input: HTMLInputElement | HTMLSelectElement; read: () => Value; requiredWhenEnabled?: boolean};
 
-function textEditor(_constraints: Column['constraints']): Editor {
+function textEditor(constraints: Column['constraints']): Editor {
     const input = element('input');
+    if (constraints.placeholder !== undefined) input.placeholder = constraints.placeholder;
     return {input, read: () => input.value};
+}
+
+function dateEditor(_constraints: Column['constraints']): Editor {
+    const input = element('input');
+    input.type = 'date';
+    return {input, read: () => input.value, requiredWhenEnabled: true};
 }
 
 function integerEditor(constraints: Column['constraints']): Editor {
@@ -15,6 +22,7 @@ function integerEditor(constraints: Column['constraints']): Editor {
     input.type = 'number';
     input.step = '1';
     if (constraints.minimum !== undefined) input.min = String(constraints.minimum);
+    if (constraints.maximum !== undefined) input.max = String(constraints.maximum);
     return {input, read: () => input.valueAsNumber, requiredWhenEnabled: true};
 }
 
@@ -47,7 +55,13 @@ const editors: Readonly<Record<string, (constraints: Column['constraints']) => E
 
 function editorFor(column: Column): Editor {
     const factory = editors[column.type]
-        ?? (column.constraints.options ? enumEditor : column.constraints.minimum !== undefined ? integerEditor : textEditor);
+        ?? (column.constraints.options
+            ? enumEditor
+            : column.constraints.format === 'date'
+                ? dateEditor
+                : column.constraints.minimum !== undefined || column.constraints.maximum !== undefined
+                    ? integerEditor
+                    : textEditor);
     return factory(column.constraints);
 }
 

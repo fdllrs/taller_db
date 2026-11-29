@@ -1,4 +1,5 @@
 export {
+    decodeSqlValue,
     defineAppSystem,
     type AdministratorsConfig,
     type AdministratorsSystem,
@@ -11,6 +12,7 @@ export {
     type AuthCredentialSystem,
     type AuthSessionRow,
     type AuthSessionSystem,
+    type SqlValueDecoder,
     type ValidatedAppSystem,
 } from './app-system.js';
 export {

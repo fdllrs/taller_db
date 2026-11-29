@@ -28,8 +28,12 @@ export function observeSheetLayout(panel: HTMLDialogElement, toggle: HTMLButtonE
         const docked = panelWidth + table.getBoundingClientRect().width + gap <= workspace.clientWidth;
         workspace.classList.toggle('docked', docked);
         toggle.hidden = docked;
+        const active = document.activeElement;
         if (docked && !panel.open) panel.show();
         if (!docked && panel.open) panel.close();
+        if (active instanceof HTMLElement && active !== document.body && active.isConnected && !panel.contains(active) && document.activeElement !== active) {
+            active.focus({preventScroll: true});
+        }
         content.classList.add('roomy-actions');
         const available = workspace.clientWidth - (docked ? panelWidth + gap : 0);
         content.classList.toggle('roomy-actions', table.getBoundingClientRect().width <= available);

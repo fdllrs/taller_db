@@ -223,3 +223,50 @@ test('padel sessions run in America/Argentina/Buenos_Aires, Admin manages Club+C
         }
     });
 });
+
+test('padel server serves Front de Jugadores at /jugadores while keeping Admin Front at / and hiding TS sources', async () => {
+    await withPadelDatabase(async ({config}) => {
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            adminCredentials: {username: 'admin_front', password: 'padel_admin_password_2026'},
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+
+            const jugadores = await fetch(`${base}/jugadores`, {redirect: 'manual'});
+            assert.equal(jugadores.status, 200);
+            const html = await jugadores.text();
+            assert.match(html, /Bricolage\+Grotesque/);
+            assert.match(html, /\/jugadores\/styles\/app\.css/);
+            assert.match(html, /\/jugadores\/dist\/main\.js/);
+
+            const jugadoresSlash = await fetch(`${base}/jugadores/?tab=clubes`, {redirect: 'manual'});
+            assert.equal(jugadoresSlash.status, 200);
+
+            const cssRes = await fetch(`${base}/jugadores/styles/app.css`);
+            assert.equal(cssRes.status, 200);
+            assert.match(cssRes.headers.get('content-type') ?? '', /text\/css/);
+            const cssText = await cssRes.text();
+            assert.match(cssText, /#39ff14/i);
+
+            const jsRes = await fetch(`${base}/jugadores/dist/main.js`);
+            assert.equal(jsRes.status, 200);
+            assert.match(jsRes.headers.get('content-type') ?? '', /javascript/);
+
+            // TypeScript sources must not be served publicly.
+            const srcLeak = await fetch(`${base}/jugadores/src/main.ts`);
+            assert.equal(srcLeak.status, 404);
+
+            // Admin Front stays untouched at /.
+            const adminHome = await fetch(`${base}/`);
+            assert.equal(adminHome.status, 200);
+            const adminHtml = await adminHome.text();
+            assert.doesNotMatch(adminHtml, /\/jugadores\/dist\/main\.js/);
+        } finally {
+            await started.close();
+        }
+    });
+});

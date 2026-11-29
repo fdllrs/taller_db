@@ -40,7 +40,7 @@
         "typescript": "^7.0.2"
     },
     "scripts": {
-        "build": "tsc -p tsconfig.json",
+        "build": "tsc -p tsconfig.json && tsc -p front-jugadores/tsconfig.json",
         "start": "node --env-file-if-exists=.env ./dist/server.js",
         "auth:create-admin": "node --env-file-if-exists=.env ./dist/create-admin.js",
         "data:load": "node --env-file-if-exists=.env ./dist/load-data.js",
@@ -54,9 +54,11 @@
         "migration:apply": "npm run build && postgres-migrations apply --ssot ./dist/system.js --database ./dist/database.js",
         "migration:status": "npm run build && postgres-migrations status --ssot ./dist/system.js --database ./dist/database.js",
         "test:types": "npm run build && node --test test/types.test.mjs",
+        "test:front-jugadores": "npm run build && node --test test/front-jugadores.test.mjs",
         "test:migrations": "npm run build && node --env-file-if-exists=.env --test test/migrations.test.mjs",
         "test:data": "npm run build && node --env-file-if-exists=.env --test test/data.integration.test.mjs",
         "test:server": "npm run build && node --env-file-if-exists=.env --test test/server.integration.test.mjs",
+        "test:browser": "npm run build && node --env-file-if-exists=.env --test test/front-jugadores.browser.test.mjs",
         "test": "npm run build && node --env-file-if-exists=.env --test test/*.test.mjs"
     }
 }

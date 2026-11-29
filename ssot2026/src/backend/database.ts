@@ -1,5 +1,6 @@
-import type { ClientConfig } from 'pg';
+import {Pool, type ClientConfig} from 'pg';
 import type { DatabaseSettings } from '@system-definition/postgres-migrations/database';
+import type {AppSystem} from './app-system.js';
 
 const url = process.env['DATABASE_URL'] ? new URL(process.env['DATABASE_URL']) : undefined;
 export const databaseSettings = {
@@ -29,3 +30,31 @@ export const databaseConfig: ClientConfig = {
     ...databaseSettings.database,
     ...databaseSettings.appUser,
 };
+
+const timezoneOption = (timezone: string): string => {
+    if (!/^[A-Za-z0-9_./+-]+$/.test(timezone)) {
+        throw new Error(`Zona horaria inválida: "${timezone}".`);
+    }
+    return `-c timezone=${timezone}`;
+};
+
+export function withDatabaseTimezone(config: ClientConfig, timezone?: string): ClientConfig {
+    if (timezone === undefined) return config;
+    const option = timezoneOption(timezone);
+    const options = config.options ? `${config.options} ${option}` : option;
+    if (config.connectionString) {
+        const url = new URL(config.connectionString);
+        const existing = url.searchParams.get('options');
+        url.searchParams.set('options', existing ? `${existing} ${option}` : option);
+        return {...config, options, connectionString: url.toString()};
+    }
+    return {...config, options};
+}
+
+export function createDatabasePool(
+    system: Pick<AppSystem, 'timezone'>,
+    config: ClientConfig = databaseConfig,
+    timezone: string | undefined = system.timezone,
+): Pool {
+    return new Pool(withDatabaseTimezone(config, timezone));
+}

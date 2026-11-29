@@ -1,6 +1,7 @@
 import {boxType, completeCoreField, defineEntities, defineEntity, defineRecord, defineTypes, notParsed, parsed, sqlTypes, withRecords, type TypeBehaviour, type TypeProvider} from 'system-definition';
+import {ApiFailure} from '../src/backend/api-errors.js';
 import {defineAppSystem, type AppFieldDef} from '../src/backend/app-system.js';
-import type {DeleteDependencyBlocker, EntityColumn, EntityCreate, EntityForeignKey, EntityInput, EntityKey, EntityQuery, EntityResponse, EntityRow} from '../src/backend/api-contract.js';
+import type {ApiError, DeleteDependencyBlocker, EntityColumn, EntityCreate, EntityForeignKey, EntityInput, EntityKey, EntityQuery, EntityResponse, EntityRow} from '../src/backend/api-contract.js';
 import type {ExampleSystem} from '../src/backend/system.js';
 import {baseInputConstraints, baseTypeBehaviours, baseTypeDefs} from '../src/backend/value-types.js';
 import {checkDeleteDependencies, createRow, deleteRow, deleteRows, loadEntity, updateRow} from '../src/frontend/api.js';
@@ -215,3 +216,72 @@ export const missingSqlTypeSystem = defineAppSystem({
         status: sqlTypes.text,
     },
 });
+
+const adminRecord = defineRecord(customTypes, {
+    usuario: {type: 'text'},
+});
+const staffRecord = defineRecord(customTypes, {
+    login: {type: 'text'},
+});
+const adminContext = withRecords(customTypes, {account, task, adminRecord, staffRecord});
+const adminAccounts = defineEntity(adminContext, {name: 'accounts', record: 'account', pk: ['id'], uks: {usuario_unico: ['usuario']}});
+const adminTasks = defineEntity(adminContext, {name: 'tasks', record: 'task', pk: ['code']});
+const administradores = defineEntity(adminContext, {name: 'administradores', record: 'adminRecord', pk: ['usuario']});
+const staff = defineEntity(adminContext, {name: 'staff', record: 'staffRecord', pk: ['login']});
+const adminEntities = defineEntities({accounts: adminAccounts, tasks: adminTasks, administradores, staff});
+const adminSqlMapping = {
+    text: sqlTypes.text,
+    integer: sqlTypes.integer,
+    boolean: sqlTypes.boolean,
+    posInteger: sqlTypes.integer,
+    password: sqlTypes.text,
+    status: sqlTypes.text,
+    isoDate: sqlTypes.date,
+};
+export const validAdminSystem = defineAppSystem({
+    context: adminContext,
+    entities: adminEntities,
+    entityLabels: {accounts: 'Accounts', tasks: 'Tasks', administradores: 'Administradores', staff: 'Staff'},
+    authenticationEntity: 'accounts',
+    administrators: {entity: 'administradores'},
+    sqlMapping: adminSqlMapping,
+});
+export const validCustomColumnAdminSystem = defineAppSystem({
+    context: adminContext,
+    entities: adminEntities,
+    entityLabels: {accounts: 'Accounts', tasks: 'Tasks', administradores: 'Administradores', staff: 'Staff'},
+    authenticationEntity: 'accounts',
+    administrators: {entity: 'staff', userColumn: 'login'},
+    sqlMapping: adminSqlMapping,
+});
+export const invalidAdminEntitySystem = defineAppSystem({
+    context: adminContext,
+    entities: adminEntities,
+    entityLabels: {accounts: 'Accounts', tasks: 'Tasks', administradores: 'Administradores', staff: 'Staff'},
+    authenticationEntity: 'accounts',
+    // @ts-expect-error Administrators entity must exist in the system.
+    administrators: {entity: 'missing'},
+    sqlMapping: adminSqlMapping,
+});
+export const invalidAdminColumnSystem = defineAppSystem({
+    context: adminContext,
+    entities: adminEntities,
+    entityLabels: {accounts: 'Accounts', tasks: 'Tasks', administradores: 'Administradores', staff: 'Staff'},
+    authenticationEntity: 'accounts',
+    // @ts-expect-error Administrators entity must define the configured userColumn.
+    administrators: {entity: 'tasks'},
+    sqlMapping: adminSqlMapping,
+});
+export const invalidCustomAdminColumnSystem = defineAppSystem({
+    context: adminContext,
+    entities: adminEntities,
+    entityLabels: {accounts: 'Accounts', tasks: 'Tasks', administradores: 'Administradores', staff: 'Staff'},
+    authenticationEntity: 'accounts',
+    // @ts-expect-error Custom userColumn must exist on the administrators entity.
+    administrators: {entity: 'staff', userColumn: 'usuario'},
+    sqlMapping: adminSqlMapping,
+});
+export const codedFailure: ApiFailure = new ApiFailure(409, 'Ocupado.', [], 'horario_ocupado');
+export const optionsFailure: ApiFailure = new ApiFailure(403, 'Sin permiso.', {codigo: 'no_autorizado'});
+export const codedErrorPayload: ApiError = {error: 'Ocupado.', codigo: 'horario_ocupado'};
+export type ApiErrorCodeIsString = Assert<Equal<ApiError['codigo'], string | undefined>>;

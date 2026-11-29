@@ -10,14 +10,15 @@ export function registerEntityEvents<S extends AppSystem>(
     auth: Authentication,
 ): (name: EntityName<S>) => void {
     const authEntity: EntityName<S> = system.authenticationEntity;
+    const adminEntity = system.administrators?.entity;
     const clients = new Set<Response>();
     const publish = (name: EntityName<S>) => {
         for (const client of clients) {
             client.write(`data: ${JSON.stringify(name)}\n\n`);
-            if (name === authEntity) client.end();
+            if (name === authEntity || name === adminEntity) client.end();
         }
     };
-    app.get('/api/events', auth.requireUser, (_req: Request, res: Response) => {
+    app.get('/api/events', auth.requireUser, auth.requireAdmin, (_req: Request, res: Response) => {
         res.setHeader('Content-Type', 'text/event-stream');
         res.setHeader('Cache-Control', 'no-store');
         res.setHeader('X-Accel-Buffering', 'no');

@@ -53,6 +53,7 @@ export function registerEntityApi<S extends AppSystem>(
     };
     const discovery: EntityNamesResponse = Object.values(system.entities).map(({name}) => ({name, label: labelOf(name)}));
     router.use(auth.requireUser);
+    router.use(auth.requireAdmin);
     router.use(express.json({limit: '64kb'}));
     router.get('/', (_req, res) => {
         res.json(discovery);

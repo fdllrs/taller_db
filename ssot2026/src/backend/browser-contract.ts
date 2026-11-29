@@ -46,7 +46,7 @@ export type EntityResponse = {
 };
 export type DeleteDependencyBlocker = {entity: EntityName; relationship: string; count: number; keys: EntityKey[]};
 export type DeleteDependencyCheck = {blockers: DeleteDependencyBlocker[]};
-export type ApiError = {error: string; problems?: readonly Problem[]};
+export type ApiError = {error: string; problems?: readonly Problem[]; codigo?: string};
 export type AuthenticatedUser = {id: string; usuario: string};
 export type LoginResponse = {token: string; expiresIn: number; user: AuthenticatedUser};
 export type RecoveryCodesResponse = {codes: string[]};

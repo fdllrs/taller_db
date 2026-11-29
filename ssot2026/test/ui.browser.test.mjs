@@ -28,7 +28,21 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
         app.use(express.static('src/frontend/public'));
         const server = await new Promise(resolve => { const server = app.listen(0, '127.0.0.1', () => resolve(server)); });
         try {
-            await withBrowser(async ({send, evaluate, errors}) => {
+            await withBrowser(async ({send, evaluate, errors, pages}) => {
+                const origin = `http://127.0.0.1:${server.address().port}`;
+                async function pointerClick(selector, {button = 'left', modifiers = 0} = {}) {
+                    const box = await evaluate(`
+                        const el = document.querySelector(${JSON.stringify(selector)});
+                        if (!el) throw new Error('Missing element: ' + ${JSON.stringify(selector)});
+                        el.scrollIntoView({block: 'center', inline: 'center'});
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0) throw new Error('Hidden element: ' + ${JSON.stringify(selector)});
+                        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+                    `);
+                    await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: box.x, y: box.y, modifiers});
+                    await send('Input.dispatchMouseEvent', {type: 'mousePressed', x: box.x, y: box.y, button, modifiers, clickCount: 1});
+                    await send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: box.x, y: box.y, button, modifiers, clickCount: 1});
+                }
                 async function checkHeaderControls() {
                     const layout = await evaluate(`
                         const header=document.querySelector('thead .selection-col input').getBoundingClientRect();
@@ -79,9 +93,12 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await evaluate("document.querySelector('#open-tables').click()");
                 assert.equal(await evaluate("return document.querySelector('#tables-panel').matches(':modal')"), true);
                 await evaluate("const input=document.querySelector('#table-search'); input.value='planes'; input.dispatchEvent(new Event('input'))");
-                assert.deepEqual(await evaluate("return [...document.querySelectorAll('#table-list button')].filter(b=>!b.hidden).map(b=>b.textContent)"), ['Planes de Estudio']);
+                assert.deepEqual(await evaluate("return [...document.querySelectorAll('#table-list [data-nav-widget]')].filter(b=>!b.hidden).map(b=>b.textContent)"), ['Planes de Estudio']);
+                assert.equal(await evaluate("return document.querySelectorAll('#table-list button').length === 0 && [...document.querySelectorAll('#table-list > *')].every(el => el.tagName === 'A' && el.hasAttribute('data-nav-widget') && el.getAttribute('href')?.startsWith('?entity='))"), true);
                 await evaluate("document.querySelector('[data-entity=planes]').click()");
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Planes de Estudio'"));
+                assert.equal(await evaluate("return document.querySelector('#table-list [data-entity=planes]').getAttribute('aria-current')"), 'page');
+                assert.equal(await evaluate("return document.querySelectorAll('#table-list [aria-current]').length"), 1);
                 assert.equal(await evaluate("return document.querySelector('#tables-panel').open"), false);
                 assert.equal(await evaluate("return document.querySelectorAll('tbody tr').length"), 10);
                 await evaluate(`document.querySelector('[aria-label^="Filtrar por columnas"]').click();
@@ -169,6 +186,14 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await send('Emulation.setDeviceMetricsOverride', {width: 1440, height: 900, deviceScaleFactor: 1, mobile: false});
                 await until(() => evaluate("return document.querySelector('#workspace').classList.contains('docked')"));
                 assert.equal(await evaluate("return document.querySelector('#open-tables').hidden && !document.querySelector('#tables-panel').matches(':modal')"), true);
+                // Ctrl+click and middle-click on menu nav widgets open target entity in a new tab without leaving current view.
+                await evaluate("const input=document.querySelector('#table-search'); input.value=''; input.dispatchEvent(new Event('input'))");
+                await pointerClick('#table-list [data-entity=materias]', {modifiers: 2});
+                await until(async () => (await pages()).some(page => page.url === `${origin}/?entity=materias`));
+                assert.equal(await evaluate("return document.querySelector('.sheet-heading h2')?.textContent"), 'Planes de Estudio');
+                await pointerClick('#table-list [data-entity=departamentos]', {button: 'middle'});
+                await until(async () => (await pages()).some(page => page.url === `${origin}/?entity=departamentos`));
+                assert.equal(await evaluate("return document.querySelector('.sheet-heading h2')?.textContent"), 'Planes de Estudio');
                 assert.equal(await evaluate("const scroll=document.querySelector('.table-scroll'); return scroll.scrollWidth <= scroll.clientWidth"), true);
                 assert.equal(await evaluate("return getComputedStyle(document.querySelector('tbody .row-actions .action-label')).display !== 'none'"), true);
                 await until(() => evaluate("return [...document.querySelectorAll('.scroll-cue')].every(button=>getComputedStyle(button).display === 'none')"));
@@ -209,6 +234,11 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await evaluate("document.querySelector('[aria-label=Actualizar]').click()");
                 await until(async () => !await evaluate("return document.querySelector('#workspace').disabled") && (await evaluate(notice)).length > 1);
                 assert.deepEqual(await evaluate(notice), [true, '⚠ Para agregar inscripciones primero tiene que haber al menos 1 estudiante y 1 materia.', 'Ir a Estudiantes', 'Ir a Materias']);
+                // Reference-notice navigation elements also use the single nav widget and open in a new tab on Ctrl+click.
+                assert.equal(await evaluate("return document.querySelectorAll('.reference-notice button').length === 0 && [...document.querySelectorAll('.reference-notice > :not(span)')].every(el => el.tagName === 'A' && el.hasAttribute('data-nav-widget') && el.getAttribute('href')?.startsWith('?entity='))"), true);
+                await pointerClick('.reference-notice [aria-label="Ir a Estudiantes"]', {modifiers: 2});
+                await until(async () => (await pages()).some(page => page.url === `${origin}/?entity=estudiantes`));
+                assert.equal(await evaluate("return document.querySelector('.sheet-heading h2')?.textContent"), 'Inscripciones');
                 await evaluate("document.querySelector('.reference-notice [aria-label=\"Ir a Materias\"]').click()");
                 await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Materias'"));
                 assert.deepEqual(await evaluate(notice), [true, '⚠ Para agregar materias primero tiene que haber al menos 1 departamento.', 'Ir a Departamentos']);
@@ -228,6 +258,13 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 assert.equal(await evaluate("return document.querySelector('#account').matches(':modal') && !document.querySelector('#account-management').hidden && document.querySelector('#authentication').hidden"), true);
                 await evaluate("document.querySelector('#close-account').click(); window.dispatchEvent(new Event('sessionexpired'))");
                 assert.equal(await evaluate("return !document.querySelector('#authentication').hidden && !document.querySelector('#identity-form').hidden && document.querySelector('#workspace').hidden && document.querySelector('#login-user').value === '' && !document.querySelector('dialog[open]')"), true);
+                // Opening a link URL directly in a new tab lands on that entity once authenticated.
+                await send('Page.navigate', {url: `${origin}/?entity=planes`});
+                await until(() => evaluate("return typeof document.querySelector('#login-form')?.onsubmit === 'function'"));
+                await evaluate("document.querySelector('#login-user').value='browser'; document.querySelector('#identity-form').requestSubmit(); document.querySelector('#login-password').value='browser-test-password'; document.querySelector('#login-form').requestSubmit();");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Planes de Estudio'"));
+                assert.equal(await evaluate("return document.querySelector('#table-list [data-entity=planes]').getAttribute('aria-current')"), 'page');
+                assert.deepEqual(errors, []);
             });
         } finally {
             const closed = new Promise(resolve => server.close(resolve));

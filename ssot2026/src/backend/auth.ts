@@ -4,6 +4,7 @@ import {jwtVerify, SignJWT} from 'jose';
 import {randomUUID} from 'node:crypto';
 import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
 import {
+    resolveAdministrators,
     resolveAuthEntity,
     systemSchema,
     type AppSystem,
@@ -12,7 +13,7 @@ import {
     type AuthSessionRow,
     type AuthSessionSystem,
 } from './app-system.js';
-import {entityTable} from './entity-write.js';
+import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {createRecoveryCodes, hashPassword, hashRecoveryCode, readPassword, readUsername, verifyPassword} from './credentials.js';
 import type {AuthenticatedUser, LoginResponse, RecoveryCodesResponse} from './browser-contract.js';
@@ -21,17 +22,22 @@ const publicUser = ({id, usuario}: AuthenticatedUser): AuthenticatedUser => ({id
 
 export function principal(res: Response): AuthenticatedUser {
     const user = res.locals['user'] as AuthenticatedUser | undefined;
-    if (!user) throw new ApiFailure(401, 'Iniciá sesión para continuar.');
+    if (!user) throw new ApiFailure(401, 'Iniciá sesión para continuar.', [], 'sin_sesion');
     return user;
 }
 
 export type Authentication = {
     issueToken: (user: AuthSessionRow) => Promise<LoginResponse>;
     requireUser: RequestHandler;
+    requireAdmin: RequestHandler;
 };
 
 export function requireUser(auth: Authentication): RequestHandler {
     return auth.requireUser;
+}
+
+export function requireAdmin(auth: Authentication): RequestHandler {
+    return auth.requireAdmin;
 }
 
 export function createAuthentication<S extends AppSystem>(
@@ -40,8 +46,11 @@ export function createAuthentication<S extends AppSystem>(
     secret = process.env['JWT_SECRET'] ?? '',
 ): Authentication {
     const entity = resolveAuthEntity(system, ['id', 'usuario', 'version_sesion']);
+    const administrators = resolveAdministrators(system);
     if (Buffer.byteLength(secret) < 32) throw new Error('JWT_SECRET debe contener al menos 32 bytes aleatorios.');
-    const table = entityTable(entity.name, systemSchema(system));
+    const schema = systemSchema(system);
+    const table = entityTable(entity.name, schema);
+    const adminTable = administrators ? entityTable(administrators.entity.name, schema) : null;
     const key = new TextEncoder().encode(secret);
     const issuer = 'ssot2026', audience = 'ssot2026-api';
     const expiresIn = 24 * 60 * 60;
@@ -53,7 +62,7 @@ export function createAuthentication<S extends AppSystem>(
     }
     const requireUserMiddleware: RequestHandler = async (req, res, next) => {
         const token = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(req.headers.authorization ?? '')?.[1];
-        if (!token) throw new ApiFailure(401, 'Iniciá sesión para continuar.');
+        if (!token) throw new ApiFailure(401, 'Iniciá sesión para continuar.', [], 'sin_sesion');
         let identity;
         try {
             const {payload} = await jwtVerify(token, key, {
@@ -63,19 +72,32 @@ export function createAuthentication<S extends AppSystem>(
             identity = {id: payload.sub, version: payload['ver']};
             res.locals['expiresAt'] = payload.exp! * 1000;
         } catch {
-            throw new ApiFailure(401, 'La sesión venció o no es válida.');
+            throw new ApiFailure(401, 'La sesión venció o no es válida.', [], 'sin_sesion');
         }
         const {rows} = await pool.query<AuthSessionRow>(
             `SELECT ${quote('id')}, ${quote('usuario')}, ${quote('version_sesion')} FROM ${table} WHERE ${quote('id')} = $1`,
             [identity.id],
         );
         const user = rows[0];
-        if (!user || user.version_sesion !== identity.version) throw new ApiFailure(401, 'La sesión venció o no es válida.');
+        if (!user || user.version_sesion !== identity.version) throw new ApiFailure(401, 'La sesión venció o no es válida.', [], 'sin_sesion');
         res.locals['user'] = publicUser(user);
         res.setHeader('Cache-Control', 'no-store');
         next();
     };
-    return {issueToken, requireUser: requireUserMiddleware};
+    const requireAdminMiddleware: RequestHandler = async (_req, res, next) => {
+        const user = principal(res);
+        if (!administrators || !adminTable) {
+            next();
+            return;
+        }
+        const {rows} = await pool.query(
+            `SELECT 1 FROM ${adminTable} WHERE ${quote(administrators.userColumn)} = $1 LIMIT 1`,
+            [user.usuario],
+        );
+        if (!rows.length) throw new ApiFailure(403, 'No tenés permiso para acceder a este recurso.', [], 'no_autorizado');
+        next();
+    };
+    return {issueToken, requireUser: requireUserMiddleware, requireAdmin: requireAdminMiddleware};
 }
 
 // Per-process limit; Express uses the socket IP unless a trusted proxy is explicitly configured.
@@ -103,11 +125,32 @@ export function registerAuthApi<S extends AppSystem>(
     auth: Authentication,
 ): void {
     const entity = resolveAuthEntity(system, ['id', 'usuario', 'version_sesion', 'contrasena_hash', 'recuperacion_hashes']);
-    const table = entityTable(entity.name, systemSchema(system));
+    const schema = systemSchema(system);
+    const table = entityTable(entity.name, schema);
     const router = express.Router();
     router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
     router.use(express.json({limit: '8kb'}));
     const limit = authenticationLimit();
+    if (system.publicRegistration) {
+        router.post('/register', limit, async (req, res) => {
+            const body = readObject(req.body, ['usuario', 'contrasena']);
+            const row = await prepareEntityWrite(system.context, entity, body, 'create');
+            try {
+                await insertPreparedRow(pool, entity, row, schema);
+            } catch (error) {
+                if (error instanceof Error && 'code' in error && String(error.code) === '23505') {
+                    throw new ApiFailure(409, 'Ese nombre de usuario ya está en uso.', [], 'usuario_existente');
+                }
+                throw error;
+            }
+            const session = await auth.issueToken({
+                id: String(row['id']),
+                usuario: String(row['usuario']),
+                version_sesion: String(row['version_sesion']),
+            });
+            res.status(201).json(session);
+        });
+    }
     router.post('/login', limit, async (req, res) => {
         const body = readObject(req.body, ['usuario', 'contrasena']);
         const invalidCredentials = 'No existe usuario con esas credenciales.';

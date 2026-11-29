@@ -17,6 +17,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY src ./src
+COPY front-jugadores ./front-jugadores
 RUN npm run migration:load
 COPY migrations ./migrations
 COPY data ./data

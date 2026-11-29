@@ -1,6 +1,6 @@
-import {resolve} from 'node:path';
+import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import type {Express} from 'express';
+import express, {type Express} from 'express';
 import {
     createApp,
     startServer,
@@ -17,8 +17,21 @@ import {padelSystem, type PadelSystem} from './system.js';
 export type StartPadelServerOptions = StartServerOptions;
 export type CreatePadelAppOptions = CreateAppOptions;
 
+export const FRONT_JUGADORES_MOUNT = '/jugadores';
+const frontJugadoresDir = fileURLToPath(new URL('../front-jugadores', import.meta.url));
+
+function registerFrontJugadores(app: Express): void {
+    app.get([FRONT_JUGADORES_MOUNT, `${FRONT_JUGADORES_MOUNT}/`], (_req, res) => {
+        res.sendFile('index.html', {root: frontJugadoresDir});
+    });
+    app.use(`${FRONT_JUGADORES_MOUNT}/styles`, express.static(join(frontJugadoresDir, 'styles')));
+    app.use(`${FRONT_JUGADORES_MOUNT}/dist`, express.static(join(frontJugadoresDir, 'dist')));
+}
+
 // Extensibility hook where downstream tickets (#22-#29) register procedures and static fronts.
-export const registerPadelRoutes: ExtraRoutes = (_app, _pool, _auth) => {};
+export const registerPadelRoutes: ExtraRoutes = (app, _pool, _auth) => {
+    registerFrontJugadores(app);
+};
 
 function composeExtraRoutes(extraRoutes?: ExtraRoutes): ExtraRoutes {
     return (app, pool, auth) => {

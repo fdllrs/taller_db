@@ -230,3 +230,265 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
         }
     });
 });
+
+async function loginInBrowser(evaluate, until, username = 'browser', password = 'browser-test-password') {
+    await until(() => evaluate("return typeof document.querySelector('#login-form')?.onsubmit === 'function'"));
+    await evaluate(`document.querySelector('#login-user').value=${JSON.stringify(username)}; document.querySelector('#identity-form').requestSubmit();`);
+    await until(() => evaluate("return !document.querySelector('#login-form').hidden"));
+    await evaluate(`document.querySelector('#login-password').value=${JSON.stringify(password)}; document.querySelector('#login-form').requestSubmit();`);
+    await until(() => evaluate("return !document.querySelector('#workspace').disabled && !!document.querySelector('table')"));
+}
+
+async function pressKey(send, key, {code = key, shift = false, ctrl = false} = {}) {
+    const modifiers = (shift ? 8 : 0) | (ctrl ? 2 : 0);
+    const keyCodes = {
+        ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40,
+        Tab: 9, Enter: 13, Escape: 27, Home: 36, End: 35, PageUp: 33, PageDown: 34,
+    };
+    const windowsVirtualKeyCode = keyCodes[key] ?? 0;
+    await send('Input.dispatchKeyEvent', {type: 'keyDown', key, code, modifiers, windowsVirtualKeyCode});
+    await send('Input.dispatchKeyEvent', {type: 'keyUp', key, code, modifiers, windowsVirtualKeyCode});
+}
+
+test('URL state preserves and restores entity, filters, sort, page, pin and focused cell across reload and history', {timeout: 90000}, async () => {
+    await withTestDatabase(async ({pool}) => {
+        await initializeUsers(exampleSystem, pool, {username: 'browser', password: 'browser-test-password'});
+        await pool.query("INSERT INTO ssot.planes (plan, descripcion) SELECT i, 'Plan ' || lpad(i::text, 2, '0') FROM generate_series(1, 25) i");
+        await pool.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('DC', 'Computación'), ('DM', 'Matemática')");
+        await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('ALG', 'DC', 'Algoritmos', 1, true), ('BDD', 'DC', 'Bases de Datos', 2, true), ('ANA', 'DM', 'Análisis', 1, false)");
+        const app = express(), auth = createAuthentication(exampleSystem, pool, 'browser-test-secret-with-at-least-32-bytes');
+        const publish = registerEntityEvents(exampleSystem, app, auth);
+        registerAuthApi(exampleSystem, app, pool, auth);
+        registerEntityApi(exampleSystem, app, pool, auth, publish);
+        app.use('/assets', express.static('dist/frontend'));
+        app.use(express.static('src/frontend/public'));
+        const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        try {
+            await withBrowser(async ({send, evaluate, errors}) => {
+                await send('Page.bringToFront');
+                await send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+                await send('Page.navigate', {url: baseUrl});
+                await loginInBrowser(evaluate, until);
+
+                // Navigate to planes and configure filter, sort desc, page 2, pin and cell focus.
+                await evaluate("document.querySelector('[data-entity=planes]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Planes de Estudio'"));
+                await evaluate("const input=document.querySelector('.filter-input'); input.value='Plan'; input.dispatchEvent(new Event('input'))");
+                await until(() => evaluate("return new URLSearchParams(location.search).get('filter') === 'Plan'"));
+                await evaluate("document.querySelector('th[data-column=descripcion] .column-label').click()");
+                await until(() => evaluate("return document.querySelector('th[data-column=descripcion]').getAttribute('aria-sort') === 'ascending'"));
+                await evaluate("document.querySelector('th[data-column=descripcion] .column-label').click()");
+                await until(() => evaluate("return document.querySelector('th[data-column=descripcion]').getAttribute('aria-sort') === 'descending'"));
+                await evaluate("document.querySelector('.pagination [aria-label=Siguiente]').click()");
+                await until(() => evaluate("return document.querySelector('.pagination > span')?.textContent === '2 / 3'"));
+                await evaluate("document.querySelector('th[data-column=descripcion] .column-pin').click()");
+                await until(() => evaluate("return document.querySelector('th.pinned-col')?.dataset.column === 'descripcion'"));
+                await evaluate(`document.querySelector('tbody tr[data-row-key=\\'{"plan":13}\\'] td[data-column=descripcion]').focus()`);
+                await until(() => evaluate("return new URLSearchParams(location.search).get('row') === '{\"plan\":13}' && new URLSearchParams(location.search).get('col') === 'descripcion'"));
+
+                const copiedPlanesUrl = await evaluate('return location.href');
+                const planesParams = new URL(copiedPlanesUrl).searchParams;
+                assert.equal(planesParams.get('entity'), 'planes');
+                assert.equal(planesParams.get('filter'), 'Plan');
+                assert.equal(planesParams.get('sort'), 'descripcion');
+                assert.equal(planesParams.get('dir'), 'desc');
+                assert.equal(planesParams.get('page'), '2');
+                assert.equal(planesParams.get('pin'), 'descripcion');
+                assert.equal(planesParams.get('row'), '{"plan":13}');
+                assert.equal(planesParams.get('col'), 'descripcion');
+
+                // Navigate to departamentos, then press browser Back (popstate) and verify planes state & focus return.
+                await evaluate("document.querySelector('[data-entity=departamentos]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Departamentos'"));
+                await evaluate('history.back()');
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Planes de Estudio'"));
+                await until(() => evaluate("return document.activeElement?.tagName === 'TD' && document.activeElement.dataset.column === 'descripcion' && document.activeElement.closest('tr')?.dataset.rowKey === '{\"plan\":13}'"));
+                assert.equal(await evaluate("return document.querySelector('.filter-input').value"), 'Plan');
+                assert.equal(await evaluate("return document.querySelector('th[data-column=descripcion]').getAttribute('aria-sort')"), 'descending');
+                assert.equal(await evaluate("return document.querySelector('.pagination > span').textContent"), '2 / 3');
+                assert.equal(await evaluate("return document.querySelector('th.pinned-col')?.dataset.column"), 'descripcion');
+
+                // Configure materias with column filter (where) and composite PK row focus.
+                await evaluate("document.querySelector('[data-entity=materias]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Materias'"));
+                await evaluate(`document.querySelector('[aria-label^="Filtrar por columnas"]').click();
+                    const input=document.querySelector('.column-filters [name=cod_dep]');
+                    input.closest('fieldset').previousElementSibling.querySelector('input').click();
+                    input.value='DC'; document.querySelector('.column-filters form').requestSubmit();`);
+                await until(() => evaluate("return !document.querySelector('.column-filters') && document.querySelectorAll('tbody tr').length === 2"));
+                await evaluate("document.querySelector('th[data-column=materia] .column-label').click()");
+                await until(() => evaluate("return document.querySelector('th[data-column=materia]').getAttribute('aria-sort') === 'ascending'"));
+                await evaluate("document.querySelector('th[data-column=materia] .column-label').click()");
+                await until(() => evaluate("return document.querySelector('th[data-column=materia]').getAttribute('aria-sort') === 'descending'"));
+                // Same-entity popstate: Back restores ascending sort, Forward restores descending sort.
+                await evaluate('history.back()');
+                await until(() => evaluate("return document.querySelector('th[data-column=materia]').getAttribute('aria-sort') === 'ascending'"));
+                await evaluate('history.forward()');
+                await until(() => evaluate("return document.querySelector('th[data-column=materia]').getAttribute('aria-sort') === 'descending'"));
+
+                await evaluate(`document.querySelector('tbody tr[data-row-key=\\'{"cod_dep":"DC","cod_mat":"ALG"}\\'] td[data-column=materia]').focus()`);
+                await until(() => evaluate("return new URLSearchParams(location.search).get('row') === '{\"cod_dep\":\"DC\",\"cod_mat\":\"ALG\"}'"));
+                const copiedMateriasUrl = await evaluate('return location.href');
+
+                // Reopen copied planes URL in a fresh page (requires fresh login) and verify full restoration.
+                await send('Page.navigate', {url: copiedPlanesUrl});
+                await loginInBrowser(evaluate, until);
+                await until(() => evaluate("return document.querySelector('.sheet-heading h2')?.textContent === 'Planes de Estudio' && document.activeElement?.tagName === 'TD'"));
+                assert.equal(await evaluate("return document.querySelector('.filter-input').value"), 'Plan');
+                assert.equal(await evaluate("return document.querySelector('th[data-column=descripcion]').getAttribute('aria-sort')"), 'descending');
+                assert.equal(await evaluate("return document.querySelector('.pagination > span').textContent"), '2 / 3');
+                assert.equal(await evaluate("return document.querySelector('th.pinned-col')?.dataset.column"), 'descripcion');
+                assert.deepEqual(await evaluate("return {col: document.activeElement.dataset.column, row: document.activeElement.closest('tr')?.dataset.rowKey, focused: document.activeElement.classList.contains('cell-focused')}"), {
+                    col: 'descripcion',
+                    row: '{"plan":13}',
+                    focused: true,
+                });
+                // Restored focus is immediately interactive with keyboard navigation (Arrows + PageDown/PageUp).
+                await pressKey(send, 'ArrowDown');
+                assert.deepEqual(await evaluate("return {col: document.activeElement.dataset.column, row: document.activeElement.closest('tr')?.dataset.rowKey}"), {
+                    col: 'descripcion',
+                    row: '{"plan":12}',
+                });
+                await pressKey(send, 'PageDown');
+                assert.deepEqual(await evaluate("return {col: document.activeElement.dataset.column, row: document.activeElement.closest('tr')?.dataset.rowKey}"), {
+                    col: 'descripcion',
+                    row: '{"plan":6}',
+                });
+                await pressKey(send, 'PageDown');
+                await until(() => evaluate("return document.querySelector('.pagination > span')?.textContent === '3 / 3' && document.activeElement?.closest('tr')?.dataset.rowKey === '{\"plan\":5}'"));
+                await pressKey(send, 'PageUp');
+                await until(() => evaluate("return document.querySelector('.pagination > span')?.textContent === '2 / 3' && document.activeElement?.closest('tr')?.dataset.rowKey === '{\"plan\":6}'"));
+
+                // Reopen copied materias URL (typed where filter + composite PK focus).
+                await send('Page.navigate', {url: copiedMateriasUrl});
+                await loginInBrowser(evaluate, until);
+                await until(() => evaluate("return document.querySelector('.sheet-heading h2')?.textContent === 'Materias' && document.activeElement?.tagName === 'TD'"));
+                assert.deepEqual(await evaluate("return [...document.querySelectorAll('tbody tr [name=cod_mat]')].map(i=>i.value)"), ['BDD', 'ALG']);
+                assert.equal(await evaluate("return document.querySelector('th[data-column=materia]').getAttribute('aria-sort')"), 'descending');
+                assert.deepEqual(await evaluate("return {col: document.activeElement.dataset.column, row: document.activeElement.closest('tr')?.dataset.rowKey}"), {
+                    col: 'materia',
+                    row: '{"cod_dep":"DC","cod_mat":"ALG"}',
+                });
+                assert.deepEqual(errors, []);
+            });
+        } finally {
+            const closed = new Promise(resolve => server.close(resolve));
+            server.closeAllConnections();
+            await closed;
+        }
+    });
+});
+
+test('keyboard Arrows, Tab, Shift+Tab, Home, End, Enter and Escape navigate and edit inline', {timeout: 90000}, async () => {
+    await withTestDatabase(async ({pool}) => {
+        await initializeUsers(exampleSystem, pool, {username: 'browser', password: 'browser-test-password'});
+        await pool.query("INSERT INTO ssot.planes (plan, descripcion) VALUES (1, 'Plan 1'), (2, 'Plan 2')");
+        await pool.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('D1', 'Computación'), ('D2', 'Matemática')");
+        await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('M1', 'D1', 'Materia 1', 1, true), ('M2', 'D1', 'Materia 2', 2, false), ('M3', 'D2', 'Materia 3', 1, true)");
+        const app = express(), auth = createAuthentication(exampleSystem, pool, 'browser-test-secret-with-at-least-32-bytes');
+        const publish = registerEntityEvents(exampleSystem, app, auth);
+        registerAuthApi(exampleSystem, app, pool, auth);
+        registerEntityApi(exampleSystem, app, pool, auth, publish);
+        app.use('/assets', express.static('dist/frontend'));
+        app.use(express.static('src/frontend/public'));
+        const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+        const baseUrl = `http://127.0.0.1:${server.address().port}`;
+        try {
+            await withBrowser(async ({send, evaluate, errors}) => {
+                await send('Page.bringToFront');
+                await send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+                await send('Page.navigate', {url: `${baseUrl}/?entity=materias`});
+                await loginInBrowser(evaluate, until);
+                await until(() => evaluate("return document.querySelector('.sheet-heading h2')?.textContent === 'Materias' && document.querySelectorAll('tbody tr').length === 3"));
+
+                const activeCell = () => evaluate("return {tag: document.activeElement?.tagName, name: document.activeElement?.getAttribute('name'), col: document.activeElement?.closest('td[data-column]')?.dataset.column, row: document.activeElement?.closest('tr')?.dataset.rowKey}");
+                const cols = await evaluate("return [...document.querySelectorAll('tbody tr:first-child td[data-column]')].map(td => td.dataset.column)");
+                assert.deepEqual(cols, ['cod_mat', 'cod_dep', 'materia', 'plan', 'obligatoria']);
+
+                // Start on row 1 (M1), first column (cod_mat) and navigate with Arrows, End, Home, Tab, Shift+Tab.
+                await evaluate(`document.querySelector('tbody tr[data-row-key=\\'{"cod_dep":"D1","cod_mat":"M1"}\\'] td[data-column=cod_mat]').focus()`);
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'cod_mat', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                await pressKey(send, 'ArrowRight');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'cod_dep', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                await pressKey(send, 'ArrowDown');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'cod_dep', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+
+                await pressKey(send, 'ArrowLeft');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'cod_mat', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+
+                await pressKey(send, 'ArrowUp');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'cod_mat', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                await pressKey(send, 'End');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'obligatoria', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                // Tab wraps from last column of row 1 to first column of row 2.
+                await pressKey(send, 'Tab');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'cod_mat', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+
+                // Shift+Tab wraps back to last column of row 1.
+                await pressKey(send, 'Tab', {shift: true});
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'obligatoria', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                await pressKey(send, 'Home');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'cod_mat', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                // Move to materia (col 2), enter inline edit with Enter, test caret ArrowLeft inside text input, cancel with Escape.
+                await pressKey(send, 'ArrowRight');
+                await pressKey(send, 'ArrowRight');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'materia', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                await pressKey(send, 'Enter');
+                assert.deepEqual(await activeCell(), {tag: 'INPUT', name: 'materia', col: 'materia', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+                await send('Input.insertText', {text: 'Borrador'});
+                await pressKey(send, 'ArrowLeft');
+                assert.equal(await evaluate("return document.activeElement?.tagName === 'INPUT' && document.activeElement.selectionStart === 7"), true);
+                await pressKey(send, 'Escape');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'materia', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+                assert.equal(await evaluate(`return document.querySelector('tbody tr[data-row-key=\\'{"cod_dep":"D1","cod_mat":"M1"}\\'] [name=materia]').value`), 'Materia 1');
+                assert.equal((await pool.query("SELECT materia FROM ssot.materias WHERE cod_mat='M1' AND cod_dep='D1'")).rows[0]?.materia, 'Materia 1');
+
+                // Enter inline edit, type new value and confirm with Enter -> persists to DB and keeps focus on cell.
+                await pressKey(send, 'Enter');
+                assert.deepEqual(await activeCell(), {tag: 'INPUT', name: 'materia', col: 'materia', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+                await send('Input.insertText', {text: 'Algoritmos II'});
+                await pressKey(send, 'Enter');
+                await until(async () => (await pool.query("SELECT materia FROM ssot.materias WHERE cod_mat='M1' AND cod_dep='D1'")).rows[0]?.materia === 'Algoritmos II');
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.activeElement?.tagName === 'TD' && document.activeElement.dataset.column === 'materia'"));
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'materia', row: '{"cod_dep":"D1","cod_mat":"M1"}'});
+
+                // Move down to row 2 (M2) materia, edit and commit with Tab -> persists and advances focus to next column (plan).
+                await pressKey(send, 'ArrowDown');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'materia', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+                await pressKey(send, 'Enter');
+                await send('Input.insertText', {text: 'Bases II'});
+                await pressKey(send, 'Tab');
+                await until(async () => (await pool.query("SELECT materia FROM ssot.materias WHERE cod_mat='M2' AND cod_dep='D1'")).rows[0]?.materia === 'Bases II');
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.activeElement?.tagName === 'TD' && document.activeElement.dataset.column === 'plan'"));
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'plan', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+
+                // Enter on a <select> cell focuses the <select>, native ArrowDown changes its value and persists without hijacking, and Enter exits back to TD.
+                await pressKey(send, 'ArrowRight');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'obligatoria', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+                await pressKey(send, 'Enter');
+                assert.deepEqual(await activeCell(), {tag: 'SELECT', name: 'obligatoria', col: 'obligatoria', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+                await pressKey(send, 'ArrowDown');
+                await until(async () => (await pool.query("SELECT obligatoria FROM ssot.materias WHERE cod_mat='M2' AND cod_dep='D1'")).rows[0]?.obligatoria === true);
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.activeElement?.closest('td[data-column]')?.dataset.column === 'obligatoria'"));
+                await pressKey(send, 'Enter');
+                assert.deepEqual(await activeCell(), {tag: 'SELECT', name: 'obligatoria', col: 'obligatoria', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+                await pressKey(send, 'Enter');
+                assert.deepEqual(await activeCell(), {tag: 'TD', name: null, col: 'obligatoria', row: '{"cod_dep":"D1","cod_mat":"M2"}'});
+
+                assert.deepEqual(errors, []);
+            });
+        } finally {
+            const closed = new Promise(resolve => server.close(resolve));
+            server.closeAllConnections();
+            await closed;
+        }
+    });
+});

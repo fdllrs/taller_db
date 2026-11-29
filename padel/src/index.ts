@@ -31,6 +31,7 @@ export {
     padelPgTypes,
 } from './database.js';
 export {
+    FRONT_JUGADORES_MOUNT,
     createPadelApp,
     registerPadelRoutes,
     startPadelServer,

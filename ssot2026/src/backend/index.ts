@@ -1,5 +1,7 @@
 export {
     defineAppSystem,
+    type AdministratorsConfig,
+    type AdministratorsSystem,
     type AppContext,
     type AppEntityInfo,
     type AppFieldDef,
@@ -24,6 +26,7 @@ export {
     createAuthentication,
     principal,
     registerAuthApi,
+    requireAdmin,
     requireUser,
     type Authentication,
 } from './auth.js';
@@ -37,7 +40,7 @@ export {createAdmin, type CreateAdminOptions} from './create-admin.js';
 export {loadExamples, type LoadExamplesOptions} from './load-examples.js';
 export {loadTabData} from './tab-data.js';
 export {registerEntityEvents} from './entity-events.js';
-export {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
+export {ApiFailure, apiErrorHandler, readObject, type ApiFailureOptions} from './api-errors.js';
 export {entitySql} from './entity-sql.js';
 export {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 export {queryEntity, readQuery} from './entity-query.js';
@@ -67,7 +70,7 @@ export {
     verifyPassword,
 } from './credentials.js';
 export {createMigrationAuthoring} from './migration-authoring.js';
-export {databaseConfig, databaseSettings} from './database.js';
+export {createDatabasePool, databaseConfig, databaseSettings, withDatabaseTimezone} from './database.js';
 export {
     baseInputConstraints,
     baseTypeBehaviours,

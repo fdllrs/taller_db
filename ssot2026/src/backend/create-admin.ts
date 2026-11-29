@@ -1,13 +1,14 @@
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Pool, type ClientConfig} from 'pg';
+import type {Pool, ClientConfig} from 'pg';
 import type {AppSystem, AuthCredentialSystem} from './app-system.js';
-import {databaseConfig as defaultDatabaseConfig} from './database.js';
+import {createDatabasePool, databaseConfig as defaultDatabaseConfig} from './database.js';
 import {initializeUsers, reportInitialization, type BootstrapCredentials, type BootstrapResult} from './bootstrap.js';
 
 export type CreateAdminOptions = {
     pool?: Pool;
     databaseConfig?: ClientConfig;
+    timezone?: string;
     credentials?: BootstrapCredentials;
 };
 
@@ -16,7 +17,11 @@ export async function createAdmin<S extends AppSystem>(
     options: CreateAdminOptions = {},
 ): Promise<BootstrapResult> {
     const ownsPool = !options.pool;
-    const pool = options.pool ?? new Pool(options.databaseConfig ?? defaultDatabaseConfig);
+    const pool = options.pool ?? createDatabasePool(
+        system,
+        options.databaseConfig ?? defaultDatabaseConfig,
+        options.timezone ?? system.timezone,
+    );
     try {
         const result = await initializeUsers(system, pool, options.credentials);
         reportInitialization(result);

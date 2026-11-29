@@ -5,6 +5,7 @@ import {entityPage} from './entity-query.js';
 import {editColumnFilters} from './column-filters.js';
 import {element} from './dom.js';
 import {actionButton, setActionLabel} from './action-button.js';
+import {createNavLink, entityHref} from './nav-link.js';
 import {createTableNavigation} from './table-navigation.js';
 import {reviewRow} from './review-row.js';
 import {initializeAuthentication} from './auth-ui.js';
@@ -28,11 +29,12 @@ let canLeaveView = async () => true;
 let viewGeneration = 0;
 let allEntities: EntityName[] = [];
 let currentEntity: EntityName | null = null;
-const navigation = createTableNavigation(name => {
+function navigateToEntity(name: EntityName): void {
     if (workspace.disabled) return;
     if (currentEntity === name) navigation.activate(name);
     else void run(() => selectTab(name));
-});
+}
+const navigation = createTableNavigation(navigateToEntity);
 
 async function run(work: () => Promise<void>): Promise<void> {
     workspace.disabled = true;
@@ -480,7 +482,13 @@ async function show(name: EntityName): Promise<void> {
         addButton.disabled = missing.length > 0;
         addButton.title = missing.length ? message : 'Agregar fila';
         referenceNotice.replaceChildren(...missing.length ? [element('span', `⚠ ${message}`),
-            ...missing.map(({target}) => actionButton(`Ir a ${target.label}`, 'next', () => void run(() => selectTab(target.name))))] : []);
+            ...missing.map(({target}) => createNavLink({
+                href: entityHref(target.name),
+                label: `Ir a ${target.label}`,
+                icon: 'next',
+                dataset: {entity: target.name},
+                onNavigate: () => navigateToEntity(target.name),
+            }))] : []);
     }
 
     function appendCells(row: HTMLTableRowElement, editor: RowEditor): void {
@@ -518,7 +526,9 @@ initializeAuthentication(active => {
         allEntities = catalog.map(entity => entity.name);
         labels = Object.fromEntries(catalog.map(entity => [entity.name, entity.label]));
         navigation.catalog(catalog);
-        if (allEntities[0]) await selectTab(allEntities[0]);
+        const requested = new URLSearchParams(location.search).get('entity');
+        const initial = requested && allEntities.includes(requested) ? requested : allEntities[0];
+        if (initial) await selectTab(initial);
         else content.textContent = 'No hay planillas disponibles.';
         stopWatching = watchEntities(name => { cache.invalidate(name); invalidateView(name); });
     });

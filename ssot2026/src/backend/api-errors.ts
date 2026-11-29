@@ -2,13 +2,34 @@ import type {ErrorRequestHandler} from 'express';
 import {isPlainObject, type Problem} from 'system-definition';
 import type {ApiError} from './api-contract.js';
 
+export type ApiFailureOptions = {
+    readonly problems?: readonly Problem[];
+    readonly codigo?: string;
+};
+
+const isProblemList = (value: readonly Problem[] | ApiFailureOptions): value is readonly Problem[] => Array.isArray(value);
+
 export class ApiFailure extends Error {
     readonly status: number;
     readonly problems: readonly Problem[];
-    constructor(status: number, message: string, problems: readonly Problem[] = []) {
+    readonly codigo: string | undefined;
+    constructor(status: number, message: string, problems?: readonly Problem[], codigo?: string);
+    constructor(status: number, message: string, options: ApiFailureOptions);
+    constructor(
+        status: number,
+        message: string,
+        problemsOrOptions: readonly Problem[] | ApiFailureOptions = [],
+        codigo?: string,
+    ) {
         super(message);
         this.status = status;
-        this.problems = problems;
+        if (isProblemList(problemsOrOptions)) {
+            this.problems = problemsOrOptions;
+            this.codigo = codigo;
+        } else {
+            this.problems = problemsOrOptions.problems ?? [];
+            this.codigo = problemsOrOptions.codigo;
+        }
     }
 }
 
@@ -37,5 +58,9 @@ export const apiErrorHandler: ErrorRequestHandler = (error: unknown, _req, res, 
     const message = error instanceof ApiFailure ? error.message : conflict ?? (malformed ? 'JSON inválido.' : tooLarge ? 'Solicitud demasiado grande.' : 'No se pudieron procesar los datos.');
     // Database exceptions may include submitted credentials in their detail. Never log the exception.
     if (status === 500) console.error('API operation failed.');
-    res.status(status).json({error: message, ...(error instanceof ApiFailure && error.problems.length ? {problems: error.problems} : {})} satisfies ApiError);
+    res.status(status).json({
+        error: message,
+        ...(error instanceof ApiFailure && error.problems.length ? {problems: error.problems} : {}),
+        ...(error instanceof ApiFailure && error.codigo ? {codigo: error.codigo} : {}),
+    } satisfies ApiError);
 };

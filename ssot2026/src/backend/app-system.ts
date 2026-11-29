@@ -57,6 +57,11 @@ export type AppContext = SystemEntityContext & {
 
 export type AppEntityInfo = EntityInfo<AppContext>;
 
+export type AdministratorsConfig = {
+    readonly entity: string;
+    readonly userColumn?: string;
+};
+
 export type AppSystem = {
     readonly context: AppContext;
     readonly entities: Readonly<Record<string, AnyEntityDef>>;
@@ -64,6 +69,9 @@ export type AppSystem = {
     readonly authenticationEntity: string;
     readonly sqlMapping: Readonly<Record<string, SqlType>>;
     readonly schema?: string;
+    readonly administrators?: AdministratorsConfig;
+    readonly publicRegistration?: boolean;
+    readonly timezone?: string;
 };
 
 export type EntityName<S extends AppSystem> = keyof S['entities'] & string;
@@ -95,7 +103,19 @@ export type AuthCredentialSystem<S extends AppSystem> = AuthSessionSystem<S> & (
     }
 );
 
-export type ValidatedAppSystem<S extends AppSystem> = AuthSessionSystem<S> & {
+type AdminUserColumn<A> = A extends {readonly userColumn: infer C extends string} ? C : 'usuario';
+
+export type AdministratorsSystem<S extends AppSystem> = S extends {readonly administrators: infer A extends AdministratorsConfig}
+    ? (A['entity'] extends EntityName<S>
+        ? (AdminUserColumn<A> extends keyof StoredRow<S, A['entity']>
+            ? (StoredRow<S, A['entity']>[AdminUserColumn<A>] extends string
+                ? unknown
+                : {readonly administrators: never})
+            : {readonly administrators: never})
+        : {readonly administrators: never})
+    : unknown;
+
+export type ValidatedAppSystem<S extends AppSystem> = AuthSessionSystem<S> & AdministratorsSystem<S> & {
     readonly entityLabels: Readonly<Record<EntityName<S>, string>>;
     readonly sqlMapping: Readonly<Record<keyof S['context']['types'] & string, SqlType>>;
 };
@@ -134,4 +154,18 @@ export function resolveAuthEntity(
         throw new Error(`La entidad de autenticación "${entity.name}" debe definir los campos: ${missing.join(', ')}.`);
     }
     return entity;
+}
+
+export function resolveAdministrators(system: AppSystem): {readonly entity: AppEntityInfo; readonly userColumn: string} | null {
+    if (!system.administrators) return null;
+    const {entity: entityName, userColumn = 'usuario'} = system.administrators;
+    const definition = system.entities[entityName];
+    if (!definition) {
+        throw new Error(`La entidad de administradores "${entityName}" no existe en el sistema.`);
+    }
+    const entity = completeSystemEntity(system.context, definition);
+    if (!Object.hasOwn(entity.fields, userColumn)) {
+        throw new Error(`La entidad de administradores "${entity.name}" debe definir el campo "${userColumn}".`);
+    }
+    return {entity, userColumn};
 }

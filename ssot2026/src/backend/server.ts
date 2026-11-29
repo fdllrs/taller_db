@@ -2,9 +2,9 @@ import express, {type Express} from 'express';
 import type {Server} from 'node:http';
 import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {Pool, type ClientConfig} from 'pg';
+import type {Pool, ClientConfig} from 'pg';
 import type {AppSystem, AuthCredentialSystem, EntityName} from './app-system.js';
-import {databaseConfig as defaultDatabaseConfig} from './database.js';
+import {createDatabasePool, databaseConfig as defaultDatabaseConfig} from './database.js';
 import {registerEntityApi} from './api.js';
 import {apiErrorHandler} from './api-errors.js';
 import {createAuthentication, registerAuthApi, type Authentication} from './auth.js';
@@ -24,6 +24,7 @@ export type StartServerOptions = {
     host?: string;
     pool?: Pool;
     databaseConfig?: ClientConfig;
+    timezone?: string;
     jwtSecret?: string;
     initializeUsers?: boolean;
     adminCredentials?: BootstrapCredentials;
@@ -66,7 +67,11 @@ export async function startServer<S extends AppSystem>(
     options: StartServerOptions = {},
 ): Promise<StartedServer> {
     const ownsPool = !options.pool;
-    const pool = options.pool ?? new Pool(options.databaseConfig ?? defaultDatabaseConfig);
+    const pool = options.pool ?? createDatabasePool(
+        system,
+        options.databaseConfig ?? defaultDatabaseConfig,
+        options.timezone ?? system.timezone,
+    );
     try {
         const {app, auth} = createApp(system, {
             pool,

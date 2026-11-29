@@ -27,6 +27,7 @@ import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import type {Authentication} from './auth.js';
 import {allowedFields} from './column-security.js';
 import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
+import {createValidatedPool} from './sql-validator.js';
 
 function readRow(context: AppContext, fields: Readonly<Record<string, AppFieldInfo>>, value: unknown): Record<string, unknown> {
     const row = readObject(value, Object.keys(fields));
@@ -38,10 +39,11 @@ function readRow(context: AppContext, fields: Readonly<Record<string, AppFieldIn
 export function registerEntityApi<S extends AppSystem>(
     system: S,
     app: Express,
-    pool: Pick<Pool, 'query' | 'connect'>,
+    rawPool: Pick<Pool, 'query' | 'connect'>,
     auth: Authentication,
     publish: (name: EntityName<S>) => void = () => {},
 ): void {
+    const pool = createValidatedPool(system, rawPool);
     const schema = systemSchema(system);
     const router = express.Router();
     const entities = new Map<string, AppEntityInfo>(Object.values(system.entities)

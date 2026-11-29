@@ -1,0 +1,62 @@
+{
+    "name": "padel",
+    "type": "module",
+    "main": "./dist/index.js",
+    "types": "./dist/index.d.ts",
+    "exports": {
+        ".": {
+            "types": "./dist/index.d.ts",
+            "default": "./dist/index.js"
+        },
+        "./system": {
+            "types": "./dist/system.d.ts",
+            "default": "./dist/system.js"
+        },
+        "./database": {
+            "types": "./dist/database.d.ts",
+            "default": "./dist/database.js"
+        },
+        "./server": {
+            "types": "./dist/server.d.ts",
+            "default": "./dist/server.js"
+        },
+        "./types": {
+            "types": "./dist/types.d.ts",
+            "default": "./dist/types.js"
+        }
+    },
+    "dependencies": {
+        "@system-definition/postgres-migrations": "file:../system-definition/consumers/postgres-migrations",
+        "express": "^5.2.1",
+        "pg": "^8.23.0",
+        "ssot2026": "file:../ssot2026",
+        "system-definition": "file:../system-definition"
+    },
+    "devDependencies": {
+        "@types/express": "^5.0.6",
+        "@types/node": "^24.13.4",
+        "@types/pg": "^8.23.1",
+        "c8": "12.0.0",
+        "typescript": "^7.0.2"
+    },
+    "scripts": {
+        "build": "tsc -p tsconfig.json",
+        "start": "node --env-file-if-exists=.env ./dist/server.js",
+        "auth:create-admin": "node --env-file-if-exists=.env ./dist/create-admin.js",
+        "data:load": "node --env-file-if-exists=.env ./dist/load-data.js",
+        "ssot:load": "npm run build && postgres-migrations capture --ssot ./dist/system.js",
+        "migration:load": "npm run build && postgres-migrations capture --ssot ./dist/system.js --database ./dist/database.js",
+        "migration:assess": "npm run build && postgres-migrations assess --ssot ./dist/system.js --database ./dist/database.js",
+        "migration:decide": "postgres-migrations resolve",
+        "migration:infer": "npm run build && postgres-migrations infer --ssot ./dist/system.js --database ./dist/database.js",
+        "migration:generate": "npm run build && postgres-migrations generate --ssot ./dist/system.js --database ./dist/database.js",
+        "migration:data": "npm run build && postgres-migrations data --ssot ./dist/system.js --database ./dist/database.js",
+        "migration:apply": "npm run build && postgres-migrations apply --ssot ./dist/system.js --database ./dist/database.js",
+        "migration:status": "npm run build && postgres-migrations status --ssot ./dist/system.js --database ./dist/database.js",
+        "test:types": "npm run build && node --test test/types.test.mjs",
+        "test:migrations": "npm run build && node --env-file-if-exists=.env --test test/migrations.test.mjs",
+        "test:data": "npm run build && node --env-file-if-exists=.env --test test/data.integration.test.mjs",
+        "test:server": "npm run build && node --env-file-if-exists=.env --test test/server.integration.test.mjs",
+        "test": "npm run build && node --env-file-if-exists=.env --test test/*.test.mjs"
+    }
+}

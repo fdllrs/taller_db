@@ -1,0 +1,710 @@
+{
+  "systemId": "padel",
+  "releases": [
+    {
+      "systemId": "padel",
+      "releaseId": "empty",
+      "releaseHash": "0f1118c1875a37de76e8ea7d43af1d1a819f81d71d4b7f1313ff12bf8e5c0ed1"
+    },
+    {
+      "systemId": "padel",
+      "releaseId": "0001_initial",
+      "releaseHash": "fbe5beb67040f3fecae10d195dacbcd6edfb6f4777a21450564e6f6bda6168cd"
+    }
+  ],
+  "migrations": [
+    {
+      "migration": {
+        "id": "0001_initial",
+        "from": {
+          "systemId": "padel",
+          "releaseId": "empty",
+          "releaseHash": "0f1118c1875a37de76e8ea7d43af1d1a819f81d71d4b7f1313ff12bf8e5c0ed1"
+        },
+        "to": {
+          "systemId": "padel",
+          "releaseId": "0001_initial",
+          "releaseHash": "fbe5beb67040f3fecae10d195dacbcd6edfb6f4777a21450564e6f6bda6168cd"
+        },
+        "description": "",
+        "before": [],
+        "steps": [
+          {
+            "id": "001_add_table_administradores",
+            "run": {
+              "name": "001_add_table_administradores.sql",
+              "kind": "sql",
+              "contentHash": "90e3a209e879d820d993bdbb95cb4a61cb5d68befc55d0d348bf1262e1f252d9"
+            }
+          },
+          {
+            "id": "002_add_table_partidas",
+            "run": {
+              "name": "002_add_table_partidas.sql",
+              "kind": "sql",
+              "contentHash": "bdd8d4c55f008a30b1aaaf03f912488621250b7c00f66debfcd6d01b67caac41"
+            }
+          },
+          {
+            "id": "003_add_table_clubes",
+            "run": {
+              "name": "003_add_table_clubes.sql",
+              "kind": "sql",
+              "contentHash": "2b97c04abda6f7de0ae2ef5df0ced038c7e7fa0da5baf8c8d8aa89f1d2064c4c"
+            }
+          },
+          {
+            "id": "004_add_table_encargados_club",
+            "run": {
+              "name": "004_add_table_encargados_club.sql",
+              "kind": "sql",
+              "contentHash": "567213e704fbc02f127be76937459f13f88bc23d613dfd3f3ea0b27932d395ca"
+            }
+          },
+          {
+            "id": "005_add_table_partida_jugadores",
+            "run": {
+              "name": "005_add_table_partida_jugadores.sql",
+              "kind": "sql",
+              "contentHash": "a4fea508bf651483ade7b2f9c340b7c1c6e1c2154a8d857136e214d108927cb9"
+            }
+          },
+          {
+            "id": "006_add_table_bloques_reservados",
+            "run": {
+              "name": "006_add_table_bloques_reservados.sql",
+              "kind": "sql",
+              "contentHash": "8192d8a00e363fa3cab07addb19aa8640977e86ce95fcd1276321f02de5da1d0"
+            }
+          },
+          {
+            "id": "007_add_table_horarios",
+            "run": {
+              "name": "007_add_table_horarios.sql",
+              "kind": "sql",
+              "contentHash": "ce131f3aabe440c8d7513f572b9aa476744b86a3370f3cdf3432733cbbfb8ec0"
+            }
+          },
+          {
+            "id": "008_add_table_usuarios",
+            "run": {
+              "name": "008_add_table_usuarios.sql",
+              "kind": "sql",
+              "contentHash": "7f118fcf398117d2c350f10c7509510ddeee8ff970b2b2cfd9f72100aad45aab"
+            }
+          },
+          {
+            "id": "009_add_table_provincias",
+            "run": {
+              "name": "009_add_table_provincias.sql",
+              "kind": "sql",
+              "contentHash": "75316d5f0a9ccd225743f92fcf42ad6e75d092420ca8732cf51f9a50dba23d25"
+            }
+          },
+          {
+            "id": "010_add_table_reservas",
+            "run": {
+              "name": "010_add_table_reservas.sql",
+              "kind": "sql",
+              "contentHash": "49bd8ed070cfbea13105e87c09a357801252417e80be38312f847dfb2c3eb572"
+            }
+          },
+          {
+            "id": "011_add_table_localidades",
+            "run": {
+              "name": "011_add_table_localidades.sql",
+              "kind": "sql",
+              "contentHash": "36e34f56169bc1e24757a066e73b7db936b2c35e8197e147b59e4c4694d9596a"
+            }
+          },
+          {
+            "id": "012_add_table_canchas",
+            "run": {
+              "name": "012_add_table_canchas.sql",
+              "kind": "sql",
+              "contentHash": "8de2c51cf930c2e7b266e13198bb147b6f02cdb73487c024d1d737d4df66d46d"
+            }
+          },
+          {
+            "id": "013_add_column_bloques_reservados_fecha",
+            "run": {
+              "name": "013_add_column_bloques_reservados_fecha.sql",
+              "kind": "sql",
+              "contentHash": "af70489b91ec93c6ec7b8bd9672023d0d3ee76f11df7364ed0f0d114afd4ca17"
+            }
+          },
+          {
+            "id": "014_add_column_localidades_nombre",
+            "run": {
+              "name": "014_add_column_localidades_nombre.sql",
+              "kind": "sql",
+              "contentHash": "4ab4f7b4caf9b208b0457e4580a468b0584437cfe0fab6d135af45f3e69c18c0"
+            }
+          },
+          {
+            "id": "015_add_column_administradores_usuario",
+            "run": {
+              "name": "015_add_column_administradores_usuario.sql",
+              "kind": "sql",
+              "contentHash": "9cef44a9019fca4f9ecff0ba7433c7d053577cf13a02d996740f4e6e10637942"
+            }
+          },
+          {
+            "id": "016_add_column_encargados_club_usuario",
+            "run": {
+              "name": "016_add_column_encargados_club_usuario.sql",
+              "kind": "sql",
+              "contentHash": "8b6fd494c11f4b862d0d886351b981d304c8a968087ee8339b747ca81d17a799"
+            }
+          },
+          {
+            "id": "017_add_column_partidas_fecha",
+            "run": {
+              "name": "017_add_column_partidas_fecha.sql",
+              "kind": "sql",
+              "contentHash": "b0d8fab017d9347ce33ae202d349d277c195214313ee1daabc4e30e11a42f388"
+            }
+          },
+          {
+            "id": "018_add_column_horarios_club",
+            "run": {
+              "name": "018_add_column_horarios_club.sql",
+              "kind": "sql",
+              "contentHash": "692d0e7672972c6cb6e272831572d8606d4669534070cbb27436b3f26911b698"
+            }
+          },
+          {
+            "id": "019_add_column_bloques_reservados_hora",
+            "run": {
+              "name": "019_add_column_bloques_reservados_hora.sql",
+              "kind": "sql",
+              "contentHash": "760937a0fac29ed8173b65ced75383b497e097cde7bf53293f2f86fa68181792"
+            }
+          },
+          {
+            "id": "020_add_column_canchas_cancha",
+            "run": {
+              "name": "020_add_column_canchas_cancha.sql",
+              "kind": "sql",
+              "contentHash": "48f3125d790df25dda68b78af83b4bf0c24203d29450729cdcd7a5eea08c419d"
+            }
+          },
+          {
+            "id": "021_add_column_bloques_reservados_club",
+            "run": {
+              "name": "021_add_column_bloques_reservados_club.sql",
+              "kind": "sql",
+              "contentHash": "e14d61ac2ac1e6897b9f7f31c60f32fcd5a3bbb2ed867b62817944086c97da0b"
+            }
+          },
+          {
+            "id": "022_add_column_horarios_apertura",
+            "run": {
+              "name": "022_add_column_horarios_apertura.sql",
+              "kind": "sql",
+              "contentHash": "068a8bbf1f996e58c7fe15c5d791188b73ae9125f320acd66573377c8c9aaaa2"
+            }
+          },
+          {
+            "id": "023_add_column_canchas_nombre",
+            "run": {
+              "name": "023_add_column_canchas_nombre.sql",
+              "kind": "sql",
+              "contentHash": "5dc0ff212ca83521ccba0ded74273d79ee695e8d0d605ed7c912be542478c72f"
+            }
+          },
+          {
+            "id": "024_add_column_usuarios_id",
+            "run": {
+              "name": "024_add_column_usuarios_id.sql",
+              "kind": "sql",
+              "contentHash": "90045095d80e4d13435390d9b2d2223b99a7ea8f5373c6c3c7b30b37eea17b8c"
+            }
+          },
+          {
+            "id": "025_add_column_partida_jugadores_hora_inicio",
+            "run": {
+              "name": "025_add_column_partida_jugadores_hora_inicio.sql",
+              "kind": "sql",
+              "contentHash": "be05db983a1b989883c68d8da3f61c45b794aea1b949384dc8facbc9c2321fdc"
+            }
+          },
+          {
+            "id": "026_add_column_partida_jugadores_orden",
+            "run": {
+              "name": "026_add_column_partida_jugadores_orden.sql",
+              "kind": "sql",
+              "contentHash": "94aa17612c4c667a38a4862aeced92187f05f1ea629fc35d72ba547df3785598"
+            }
+          },
+          {
+            "id": "027_add_column_clubes_provincia",
+            "run": {
+              "name": "027_add_column_clubes_provincia.sql",
+              "kind": "sql",
+              "contentHash": "bfe5282c09270babd139a7e2040275d57cf155780517e22f26cb3c5cb9b55b8d"
+            }
+          },
+          {
+            "id": "028_add_column_provincias_nombre",
+            "run": {
+              "name": "028_add_column_provincias_nombre.sql",
+              "kind": "sql",
+              "contentHash": "bad575bd5a33a82c406ae07d3d397188361ea0d72de2453732bd0498031e2bfb"
+            }
+          },
+          {
+            "id": "029_add_column_clubes_club",
+            "run": {
+              "name": "029_add_column_clubes_club.sql",
+              "kind": "sql",
+              "contentHash": "b8f5961fe5ad5c32c322260017357cfac0bd133352568525f014056e93e89e69"
+            }
+          },
+          {
+            "id": "030_add_column_partida_jugadores_club",
+            "run": {
+              "name": "030_add_column_partida_jugadores_club.sql",
+              "kind": "sql",
+              "contentHash": "8595a08bb3f5e045102153f03687a1c58239922ca06e94788bf0d4ef8bf35256"
+            }
+          },
+          {
+            "id": "031_add_column_reservas_a_nombre_de",
+            "run": {
+              "name": "031_add_column_reservas_a_nombre_de.sql",
+              "kind": "sql",
+              "contentHash": "000dabe4213ff5ff11eef5d11558f864729aff631c95f4f2a71d596a1786fb0c"
+            }
+          },
+          {
+            "id": "032_add_column_clubes_localidad",
+            "run": {
+              "name": "032_add_column_clubes_localidad.sql",
+              "kind": "sql",
+              "contentHash": "11f2743b97b09eddc7b5a122ad1c6b4856e0074ebfc8d80c9926893e1c3fcfba"
+            }
+          },
+          {
+            "id": "033_add_column_usuarios_contrasena_hash",
+            "run": {
+              "name": "033_add_column_usuarios_contrasena_hash.sql",
+              "kind": "sql",
+              "contentHash": "e57464c4cd9a03d10dfe8b593c98a3b3248f7d2a08c00ab769c043ca7045e970"
+            }
+          },
+          {
+            "id": "034_add_column_bloques_reservados_hora_inicio",
+            "run": {
+              "name": "034_add_column_bloques_reservados_hora_inicio.sql",
+              "kind": "sql",
+              "contentHash": "117bb2a70180fc31c68cd614fd084eda0fab51593708a706fe1a68de9101e9e3"
+            }
+          },
+          {
+            "id": "035_add_column_partida_jugadores_fecha",
+            "run": {
+              "name": "035_add_column_partida_jugadores_fecha.sql",
+              "kind": "sql",
+              "contentHash": "d79a844ef1d023bccf3f9f4535de009f6d55178ae0badcbeee654a0d8f179b4d"
+            }
+          },
+          {
+            "id": "036_add_column_horarios_cierre",
+            "run": {
+              "name": "036_add_column_horarios_cierre.sql",
+              "kind": "sql",
+              "contentHash": "e6640b9d8822c825876edd5ba00fdb044254afc46b29d332910e1a982c8ba526"
+            }
+          },
+          {
+            "id": "037_add_column_encargados_club_club",
+            "run": {
+              "name": "037_add_column_encargados_club_club.sql",
+              "kind": "sql",
+              "contentHash": "275ce6aafcfa3040d98da3a6cd42d3f8b7cc83df6ed4e396a20786f4f4fdc588"
+            }
+          },
+          {
+            "id": "038_add_column_localidades_localidad",
+            "run": {
+              "name": "038_add_column_localidades_localidad.sql",
+              "kind": "sql",
+              "contentHash": "da5e56f328090bdd805f718fc49ba317300769b04eb6ccbbf834515a7b7808df"
+            }
+          },
+          {
+            "id": "039_add_column_horarios_dia_semana",
+            "run": {
+              "name": "039_add_column_horarios_dia_semana.sql",
+              "kind": "sql",
+              "contentHash": "af5c4e64bce1e8ff295353c463780cb77fc00ac99ef586292bdebdff6f0a902b"
+            }
+          },
+          {
+            "id": "040_add_column_provincias_provincia",
+            "run": {
+              "name": "040_add_column_provincias_provincia.sql",
+              "kind": "sql",
+              "contentHash": "d825363fc81486407a8f9a2416f03ad8dd2d14350f7cd3cde1619ec6cdab9870"
+            }
+          },
+          {
+            "id": "041_add_column_partida_jugadores_cancha",
+            "run": {
+              "name": "041_add_column_partida_jugadores_cancha.sql",
+              "kind": "sql",
+              "contentHash": "1eb0e01c57636d2c70e7a596e6d0c39e98ad7e4985db9a0b8dda3fad5de9a1cf"
+            }
+          },
+          {
+            "id": "042_add_column_reservas_cancha",
+            "run": {
+              "name": "042_add_column_reservas_cancha.sql",
+              "kind": "sql",
+              "contentHash": "8b34f37c76165419eb3ab2ea71be6398019c149b10ceb4205bbb8fa145e6c91f"
+            }
+          },
+          {
+            "id": "043_add_column_localidades_provincia",
+            "run": {
+              "name": "043_add_column_localidades_provincia.sql",
+              "kind": "sql",
+              "contentHash": "36ad07d900dbd24ed96aac4d11a8574ab5a3cb33d5373eddf4f360255c6689ae"
+            }
+          },
+          {
+            "id": "044_add_column_partida_jugadores_usuario",
+            "run": {
+              "name": "044_add_column_partida_jugadores_usuario.sql",
+              "kind": "sql",
+              "contentHash": "bf0db567c5f36375a9b0d469dc0123bd36f4620acdcaa1c91a71842a802b6f63"
+            }
+          },
+          {
+            "id": "045_add_column_reservas_hora_inicio",
+            "run": {
+              "name": "045_add_column_reservas_hora_inicio.sql",
+              "kind": "sql",
+              "contentHash": "694493709b5cdc85e2f18d5e6004a738588b14a472708c881cacea0a90998707"
+            }
+          },
+          {
+            "id": "046_add_column_partidas_hora_inicio",
+            "run": {
+              "name": "046_add_column_partidas_hora_inicio.sql",
+              "kind": "sql",
+              "contentHash": "e63920037370faabc0272675721a2577180ec61d629a0c6b6f5601c7edf70c60"
+            }
+          },
+          {
+            "id": "047_add_column_usuarios_version_sesion",
+            "run": {
+              "name": "047_add_column_usuarios_version_sesion.sql",
+              "kind": "sql",
+              "contentHash": "7c6cb3639d09554aca7bc157ec53260a8993b93f4de538730cefd2bf8eb3378c"
+            }
+          },
+          {
+            "id": "048_add_column_reservas_titular",
+            "run": {
+              "name": "048_add_column_reservas_titular.sql",
+              "kind": "sql",
+              "contentHash": "d13729adebbf4b59b3e08c28643dd7c59b9ba116a587f910ef12f1e428bd3076"
+            }
+          },
+          {
+            "id": "049_add_column_canchas_club",
+            "run": {
+              "name": "049_add_column_canchas_club.sql",
+              "kind": "sql",
+              "contentHash": "60941bd0267445b83fea51c5d19012ecbaefdfc9322f4b09c7edf65b392b4364"
+            }
+          },
+          {
+            "id": "050_add_column_usuarios_usuario",
+            "run": {
+              "name": "050_add_column_usuarios_usuario.sql",
+              "kind": "sql",
+              "contentHash": "47fd5e144462c640fa4a75545199a1e4c61fde7ac39092b62b33d1b22d925a9e"
+            }
+          },
+          {
+            "id": "051_add_column_usuarios_recuperacion_hashes",
+            "run": {
+              "name": "051_add_column_usuarios_recuperacion_hashes.sql",
+              "kind": "sql",
+              "contentHash": "c2bd48fa1d647ba425b3998d4d12f47aa2352302bb45031f37b4a17aa2c79181"
+            }
+          },
+          {
+            "id": "052_add_column_bloques_reservados_cancha",
+            "run": {
+              "name": "052_add_column_bloques_reservados_cancha.sql",
+              "kind": "sql",
+              "contentHash": "f98a577d46022e6ca36038a486e241555ff7971e0194253350b029071f7b7732"
+            }
+          },
+          {
+            "id": "053_add_column_partidas_cancha",
+            "run": {
+              "name": "053_add_column_partidas_cancha.sql",
+              "kind": "sql",
+              "contentHash": "0c9d00e3d571a64741d5ab33495f2903ac729c4737fdd8abda0d7724340c8fab"
+            }
+          },
+          {
+            "id": "054_add_column_reservas_fecha",
+            "run": {
+              "name": "054_add_column_reservas_fecha.sql",
+              "kind": "sql",
+              "contentHash": "c30fb8bef030b635d9c34d2dd0910e6c391355d848edbc8c292ff304281d20dd"
+            }
+          },
+          {
+            "id": "055_add_column_clubes_nombre",
+            "run": {
+              "name": "055_add_column_clubes_nombre.sql",
+              "kind": "sql",
+              "contentHash": "d85eb7d397d3c4cd48b1a5995bcd005f2180fe39fe93bec4702092accd62aa8f"
+            }
+          },
+          {
+            "id": "056_add_column_reservas_club",
+            "run": {
+              "name": "056_add_column_reservas_club.sql",
+              "kind": "sql",
+              "contentHash": "fb9be48446f7d8d52d64f8f72d2ea09962bc9dd98dab5b1d19a1977f2065a95e"
+            }
+          },
+          {
+            "id": "057_add_column_partidas_club",
+            "run": {
+              "name": "057_add_column_partidas_club.sql",
+              "kind": "sql",
+              "contentHash": "304ac966ec3272945d19e2a55e6cef93ed6203b6f235b3cd9647b7aba672c495"
+            }
+          },
+          {
+            "id": "058_add_constraint_bloques_reservados_bloques_reservados_pkey",
+            "run": {
+              "name": "058_add_constraint_bloques_reservados_bloques_reservados_pkey.sql",
+              "kind": "sql",
+              "contentHash": "0354c0f2c9e75cf6173eb1a16963f5899c9f6172f0f454914d01b82d286a1953"
+            }
+          },
+          {
+            "id": "059_add_constraint_horarios_horarios_pkey",
+            "run": {
+              "name": "059_add_constraint_horarios_horarios_pkey.sql",
+              "kind": "sql",
+              "contentHash": "298316a7a5caa1dbb341e0005930e01fa6e56bbfa1be605c607cbb6a0d79d51c"
+            }
+          },
+          {
+            "id": "060_add_constraint_partida_jugadores_partida_jugadores_pkey",
+            "run": {
+              "name": "060_add_constraint_partida_jugadores_partida_jugadores_pkey.sql",
+              "kind": "sql",
+              "contentHash": "0b68a675abe76c9c8e66ca53c9ae08343447da8e862f7d56e9634ee2bc35758b"
+            }
+          },
+          {
+            "id": "061_add_constraint_encargados_club_encargados_club_pkey",
+            "run": {
+              "name": "061_add_constraint_encargados_club_encargados_club_pkey.sql",
+              "kind": "sql",
+              "contentHash": "ea791e1c316b792452cba65d86c5f02ed283df14fe6d9de24b0a043eab059a03"
+            }
+          },
+          {
+            "id": "062_add_constraint_reservas_reservas_pkey",
+            "run": {
+              "name": "062_add_constraint_reservas_reservas_pkey.sql",
+              "kind": "sql",
+              "contentHash": "52647c835d5a0301ecf7c3f42155cb902a20af9302a873365966ec4b6af275fc"
+            }
+          },
+          {
+            "id": "063_add_constraint_clubes_clubes_pkey",
+            "run": {
+              "name": "063_add_constraint_clubes_clubes_pkey.sql",
+              "kind": "sql",
+              "contentHash": "3cb2ba06289fc943c5fb502d1bd70d1b605a6aca7e86809e1e70d42f72bc8906"
+            }
+          },
+          {
+            "id": "064_add_constraint_partidas_partidas_pkey",
+            "run": {
+              "name": "064_add_constraint_partidas_partidas_pkey.sql",
+              "kind": "sql",
+              "contentHash": "ca3f2b279cd19ce64d5299b9294eadccaeddde81969bc7851e0b74812a88c71d"
+            }
+          },
+          {
+            "id": "065_add_constraint_usuarios_usuarios_pkey",
+            "run": {
+              "name": "065_add_constraint_usuarios_usuarios_pkey.sql",
+              "kind": "sql",
+              "contentHash": "fcf247b0b16767be34d01ea7f1a3e42bf06b93159a36b07d34dc36dc74e00b70"
+            }
+          },
+          {
+            "id": "066_add_constraint_canchas_canchas_pkey",
+            "run": {
+              "name": "066_add_constraint_canchas_canchas_pkey.sql",
+              "kind": "sql",
+              "contentHash": "baa7b3438e405e8db73417d7e634dfd3fdeeeae48f1cd92fa4e02d87a854392e"
+            }
+          },
+          {
+            "id": "067_add_constraint_usuarios_usuarios_usuario_unico_key",
+            "run": {
+              "name": "067_add_constraint_usuarios_usuarios_usuario_unico_key.sql",
+              "kind": "sql",
+              "contentHash": "870bf958e151d80d6bea8a71ee60cf8c22984e5e7a2f90c50f7225fe29b8600a"
+            }
+          },
+          {
+            "id": "068_add_constraint_provincias_provincias_pkey",
+            "run": {
+              "name": "068_add_constraint_provincias_provincias_pkey.sql",
+              "kind": "sql",
+              "contentHash": "9bcf37c0c91f2d55a6c80ec9ba01dfbd52177eb7da6055117aab8fc62341c0b3"
+            }
+          },
+          {
+            "id": "069_add_constraint_administradores_administradores_pkey",
+            "run": {
+              "name": "069_add_constraint_administradores_administradores_pkey.sql",
+              "kind": "sql",
+              "contentHash": "67ef471fbf0330f8da824058ec8ed54850f7cc36c742657e47f7b5a995063c69"
+            }
+          },
+          {
+            "id": "070_add_constraint_localidades_localidades_pkey",
+            "run": {
+              "name": "070_add_constraint_localidades_localidades_pkey.sql",
+              "kind": "sql",
+              "contentHash": "1cd047d23febe3a5b3dc28419b566ea7d7b6095c9d5ffa9fd4b0b3cd342255d3"
+            }
+          },
+          {
+            "id": "071_add_constraint_encargados_club_encargados_club_club_fkey",
+            "run": {
+              "name": "071_add_constraint_encargados_club_encargados_club_club_fkey.sql",
+              "kind": "sql",
+              "contentHash": "b7d485e73c17a7af6e2796ac708b1aff68d43f0c33fc866c5de6b90a8c5e1879"
+            }
+          },
+          {
+            "id": "072_add_constraint_partidas_partidas_reserva_fkey",
+            "run": {
+              "name": "072_add_constraint_partidas_partidas_reserva_fkey.sql",
+              "kind": "sql",
+              "contentHash": "831a1ab2d798e40bce826b309b25216d2623f8487c986cd5092069ec4f041877"
+            }
+          },
+          {
+            "id": "073_add_constraint_encargados_club_encargados_club_usuario_fkey",
+            "run": {
+              "name": "073_add_constraint_encargados_club_encargados_club_usuario_fkey.sql",
+              "kind": "sql",
+              "contentHash": "f4d394c9b7651cedf6a010058e5b55853cb696fb5acbe952578cefa5e48d8ca1"
+            }
+          },
+          {
+            "id": "074_add_constraint_canchas_canchas_club_fkey",
+            "run": {
+              "name": "074_add_constraint_canchas_canchas_club_fkey.sql",
+              "kind": "sql",
+              "contentHash": "e5bd3dbd643d8d4f188d323a507f825652a1d408f225f83053dee7ea3bb6966f"
+            }
+          },
+          {
+            "id": "075_add_constraint_partida_jugadores_partida_jugadores_partida_fkey",
+            "run": {
+              "name": "075_add_constraint_partida_jugadores_partida_jugadores_partida_fkey.sql",
+              "kind": "sql",
+              "contentHash": "d4c0606073bdc84a45d4d378a19e23e492d96a5e22b1db45389208ef01bfd7fb"
+            }
+          },
+          {
+            "id": "076_add_constraint_reservas_reservas_titular_fkey",
+            "run": {
+              "name": "076_add_constraint_reservas_reservas_titular_fkey.sql",
+              "kind": "sql",
+              "contentHash": "0f45ba9d607fb0ecafaee1860ce2cc5fde7219059ada28d49ed5654d06607801"
+            }
+          },
+          {
+            "id": "077_add_constraint_bloques_reservados_bloques_reservados_reserva_fkey",
+            "run": {
+              "name": "077_add_constraint_bloques_reservados_bloques_reservados_reserva_fkey.sql",
+              "kind": "sql",
+              "contentHash": "86ed4b900736c5a959dd4db666848c4af8cbef883cf1a2e5108c5345609e29f5"
+            }
+          },
+          {
+            "id": "078_add_constraint_administradores_administradores_usuario_fkey",
+            "run": {
+              "name": "078_add_constraint_administradores_administradores_usuario_fkey.sql",
+              "kind": "sql",
+              "contentHash": "39c0e098df10d2ca26eae365f0ec31046d842000adc724c5382159dd9b1f16e0"
+            }
+          },
+          {
+            "id": "079_add_constraint_localidades_localidades_provincia_fkey",
+            "run": {
+              "name": "079_add_constraint_localidades_localidades_provincia_fkey.sql",
+              "kind": "sql",
+              "contentHash": "97e0f1380a160bddf9363c00829864013d1402a98c943de2dc3ab4f5c10a2ad9"
+            }
+          },
+          {
+            "id": "080_add_constraint_horarios_horarios_club_fkey",
+            "run": {
+              "name": "080_add_constraint_horarios_horarios_club_fkey.sql",
+              "kind": "sql",
+              "contentHash": "0da4e21632a0374a838dea753f7d25ba72291a11b117d429df8a8eeb40302527"
+            }
+          },
+          {
+            "id": "081_add_constraint_partida_jugadores_partida_jugadores_usuario_fkey",
+            "run": {
+              "name": "081_add_constraint_partida_jugadores_partida_jugadores_usuario_fkey.sql",
+              "kind": "sql",
+              "contentHash": "12a22b1839512c9f8d6e007f852de409ab81089f31ef501c463247280d5f3767"
+            }
+          },
+          {
+            "id": "082_add_constraint_clubes_clubes_localidad_fkey",
+            "run": {
+              "name": "082_add_constraint_clubes_clubes_localidad_fkey.sql",
+              "kind": "sql",
+              "contentHash": "164eff54ebed653444574d6811b591c829fe661faabe1c9faae83d892ba48cc4"
+            }
+          },
+          {
+            "id": "083_add_constraint_reservas_reservas_cancha_fkey",
+            "run": {
+              "name": "083_add_constraint_reservas_reservas_cancha_fkey.sql",
+              "kind": "sql",
+              "contentHash": "c0981f155eec99c2129194ea4125aa6245c737afc8b4472b5d31074bbf5f2641"
+            }
+          },
+          {
+            "id": "app-permissions",
+            "run": {
+              "name": "app-permissions.sql",
+              "kind": "sql",
+              "contentHash": "29ad4deae24d003c396106980274f8c1a9ba4cd3d5a21c1409ededd8e0b994d8"
+            }
+          }
+        ],
+        "after": []
+      },
+      "migrationHash": "e7dd25391a0076c9b2adb85625e851583a6dd24c3857c00229b0045ed203aea0"
+    }
+  ]
+}

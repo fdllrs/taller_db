@@ -75,10 +75,13 @@ export function registerEntityApi<S extends AppSystem>(
             const targetReadable = allowedFields(target, 'read');
             const pairs = Object.entries(fk.fields);
             if (!pairs.every(([source, destination]) => writable[source] && targetReadable[destination])) return [];
+            const nameFields = Object.values(targetReadable).filter(field => field.isName).map(field => field.name);
+            const comboBoxFields = Object.values(targetReadable).filter(field => field.inComboBox === true).map(field => field.name);
             return [{name, entity: target.name,
                 fields: Object.fromEntries(pairs.map(([source, destination]) => [writable[source]!.inputName, destination])),
-                displayFields: [...new Set([...pairs.map(([, destination]) => destination),
-                    ...Object.values(targetReadable).filter(field => field.isName).map(field => field.name)])],
+                displayFields: [...new Set([...pairs.map(([, destination]) => destination), ...nameFields, ...comboBoxFields])],
+                nameFields,
+                comboBoxFields,
             }];
         });
         const keyValues = (key: unknown) => {

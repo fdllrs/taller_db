@@ -31,9 +31,16 @@ export const invalidRegularidad: EntityRow<ExampleSystem, 'enrolamientos'>['regu
 export const invalidCuatrimestre: EntityRow<ExampleSystem, 'enrolamientos'>['cuatrimestre'] = 1;
 export type EntityAndRowsStayTogether = Assert<Equal<Extract<EntityResponse<ExampleSystem>, {name: 'pabellones'}>['rows'][number], EntityRow<ExampleSystem, 'pabellones'>>>;
 export type DependencyKeysStayWithEntity = Assert<Equal<Extract<DeleteDependencyBlocker<ExampleSystem>, {entity: 'materias'}>['keys'][number], EntityKey<ExampleSystem, 'materias'>>>;
-export const planReference: EntityForeignKey<ExampleSystem> = {name: 'plan', entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion']};
+export const planReference: EntityForeignKey<ExampleSystem> = {
+    name: 'plan', entity: 'planes', fields: {plan: 'plan'},
+    displayFields: ['plan', 'descripcion'], nameFields: ['descripcion'], comboBoxFields: [],
+};
 // @ts-expect-error Reference labels cannot expose private password hashes.
-export const secretReference: EntityForeignKey<ExampleSystem> = {name: 'user', entity: 'usuarios', fields: {user: 'id'}, displayFields: ['contrasena_hash']};
+export const secretReference: EntityForeignKey<ExampleSystem> = {name: 'user', entity: 'usuarios', fields: {user: 'id'}, displayFields: ['contrasena_hash'], nameFields: [], comboBoxFields: []};
+// @ts-expect-error Reference nameFields cannot expose private password hashes.
+export const secretNameReference: EntityForeignKey<ExampleSystem> = {name: 'user', entity: 'usuarios', fields: {user: 'id'}, displayFields: ['id'], nameFields: ['contrasena_hash'], comboBoxFields: []};
+// @ts-expect-error Reference comboBoxFields cannot expose private password hashes.
+export const secretComboReference: EntityForeignKey<ExampleSystem> = {name: 'user', entity: 'usuarios', fields: {user: 'id'}, displayFields: ['id'], nameFields: [], comboBoxFields: ['contrasena_hash']};
 // @ts-expect-error Entity names come from the SSOT.
 export type UnknownEntity = EntityRow<ExampleSystem, 'users'>;
 // @ts-expect-error Fields cannot be taken from another entity.
@@ -136,7 +143,7 @@ const account = defineRecord(customTypes, {
 const task = defineRecord(customTypes, {
     code: {type: 'text'},
     title: {type: 'text', isName: true},
-    due: {type: 'isoDate'},
+    due: {type: 'isoDate', inComboBox: true},
     status: {type: 'status', nullable: false},
 });
 const customContext = withRecords(customTypes, {account, task});

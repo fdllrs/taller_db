@@ -24,7 +24,14 @@ export type EntityQuery = {
 export type EntityWindow = {kind: 'complete'} | {kind: 'page'; total: number; matched: number; page: number};
 export type EntityColumn = {name: string; label: string; type: FieldType; nullable: boolean; writable: boolean; constraints: InputConstraints};
 export type EntityInputColumn = Omit<EntityColumn, 'writable'> & {optionalOnUpdate: boolean};
-export type EntityForeignKey = {name: string; entity: EntityName; fields: Readonly<Record<string, string>>; displayFields: readonly string[]};
+export type EntityForeignKey = {
+    name: string;
+    entity: EntityName;
+    fields: Readonly<Record<string, string>>;
+    displayFields: readonly string[];
+    nameFields: readonly string[];
+    comboBoxFields: readonly string[];
+};
 export type EntityResponse = {
     name: EntityName;
     label: string;

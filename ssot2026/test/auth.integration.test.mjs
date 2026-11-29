@@ -70,7 +70,10 @@ test('PostgreSQL: materia FKs accept existing plans and null, and reject missing
     const metadata = await (await send('materias', 'GET')).json();
     const version = versionOf(metadata, key);
     const planVersion = versionOf(await (await send('planes', 'GET')).json(), {plan: 0});
-    assert.deepEqual(metadata.foreignKeys.find(fk => fk.name === 'plan'), {name: 'plan', entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion']});
+    assert.deepEqual(metadata.foreignKeys.find(fk => fk.name === 'plan'), {
+        name: 'plan', entity: 'planes', fields: {plan: 'plan'},
+        displayFields: ['plan', 'descripcion'], nameFields: ['descripcion'], comboBoxFields: [],
+    });
     for (const response of [
         await send('materias', 'POST', {...row, cod_mat: 'MISSING', materia: 'Plan inexistente', plan: 2000}),
         await send('materias', 'PUT', {key, row: {...row, plan: 2000}, version}),

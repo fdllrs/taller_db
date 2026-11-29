@@ -5,7 +5,10 @@ export type InputConstraints = {
     minLength: number | null;
     maxLength: number | null;
     minimum?: number;
+    maximum?: number;
     options?: readonly string[];
+    format?: 'date';
+    placeholder?: string;
 };
 
 export type EntityName = string;

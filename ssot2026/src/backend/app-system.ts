@@ -62,12 +62,15 @@ export type AdministratorsConfig = {
     readonly userColumn?: string;
 };
 
+export type SqlValueDecoder = (value: unknown) => unknown;
+
 export type AppSystem = {
     readonly context: AppContext;
     readonly entities: Readonly<Record<string, AnyEntityDef>>;
     readonly entityLabels: Readonly<Record<string, string>>;
     readonly authenticationEntity: string;
     readonly sqlMapping: Readonly<Record<string, SqlType>>;
+    readonly fromSql?: Readonly<Partial<Record<string, SqlValueDecoder>>>;
     readonly schema?: string;
     readonly administrators?: AdministratorsConfig;
     readonly publicRegistration?: boolean;
@@ -118,10 +121,21 @@ export type AdministratorsSystem<S extends AppSystem> = S extends {readonly admi
 export type ValidatedAppSystem<S extends AppSystem> = AuthSessionSystem<S> & AdministratorsSystem<S> & {
     readonly entityLabels: Readonly<Record<EntityName<S>, string>>;
     readonly sqlMapping: Readonly<Record<keyof S['context']['types'] & string, SqlType>>;
+    readonly fromSql?: Readonly<Partial<Record<keyof S['context']['types'] & string, SqlValueDecoder>>>;
 };
 
 export function defineAppSystem<const S extends AppSystem>(system: S & ValidatedAppSystem<S>): S {
     return system;
+}
+
+export function decodeSqlValue(
+    system: Pick<AppSystem, 'fromSql'>,
+    type: string,
+    value: unknown,
+): unknown {
+    if (value === null || value === undefined) return value;
+    const decoder = system.fromSql?.[type];
+    return decoder ? decoder(value) : value;
 }
 
 export function systemSchema(system: Pick<AppSystem, 'schema'>): string {

@@ -15,7 +15,7 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
         await initializeUsers(exampleSystem, pool, {username: 'browser', password: 'browser-test-password'});
         await pool.query("INSERT INTO ssot.planes (plan, descripcion) SELECT i, 'Plan ' || i FROM generate_series(1,201) i");
         await pool.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('DC', 'Computación')");
-        await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('ALG', 'DC', 'Algoritmos', 1, true)");
+        await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('ALG', 'DC', 'Algoritmos', 150, true)");
         await pool.query("INSERT INTO ssot.estudiantes (legajo, nombre) VALUES ('E001', 'Estudiante')");
         await pool.query("INSERT INTO ssot.enrolamientos (legajo, cod_mat, cod_dep, año, cuatrimestre, nota, regularidad) VALUES ('E001', 'ALG', 'DC', 2026, '1C', 8, 'Regular')");
         const app = express(), auth = createAuthentication(exampleSystem, pool, 'browser-test-secret-with-at-least-32-bytes');
@@ -181,6 +181,9 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 for (const [entity, label] of [['materias', 'Materias'], ['enrolamientos', 'Inscripciones']]) {
                     await evaluate(`document.querySelector('[data-entity=${entity}]').click()`);
                     await until(() => evaluate(`return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === '${label}'`));
+                    if (entity === 'materias') {
+                        await until(() => evaluate("return document.querySelector('tbody tr input[role=combobox][name=plan]')?.value === 'Plan 150' && document.querySelector('tbody tr input[role=combobox][name=cod_dep]')?.value === 'Computación'"));
+                    }
                     for (const width of [320, 390]) {
                         await send('Emulation.setDeviceMetricsOverride', {width, height: 844, deviceScaleFactor: 1, mobile: true});
                         const bounds = await evaluate(`return {page: document.documentElement.scrollWidth,
@@ -213,8 +216,11 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 await evaluate("document.querySelector('[aria-label=Actualizar]').click()");
                 await until(async () => !await evaluate("return document.querySelector('#workspace').disabled") && (await evaluate(notice)).length === 1);
                 await evaluate("document.querySelector('[aria-label=\"Agregar fila\"]').click()");
-                await until(() => evaluate("return [...document.querySelectorAll('tr.new-row select[aria-label]')].every(select=>select.options.length)"));
-                assert.deepEqual(await evaluate("return [...document.querySelectorAll('tr.new-row select[aria-label]')].map(select=>select.options[0].text)"), ['Elegí una opción…', 'Ninguna']);
+                await until(() => evaluate("return document.querySelectorAll('tr.new-row input[role=combobox]').length === 2"));
+                assert.deepEqual(await evaluate("return [...document.querySelectorAll('tr.new-row input[role=combobox]')].map(input=>input.placeholder)"), ['Elegí una opción…', 'Ninguna']);
+                // Remote paginated FK combobox filters live against the server as the user types.
+                await evaluate("const plan=document.querySelector('tr.new-row input[role=combobox][name=plan]'); plan.focus(); plan.value='Plan 201'; plan.dispatchEvent(new Event('input', {bubbles: true}));");
+                await until(() => evaluate("const list=document.getElementById(document.querySelector('tr.new-row input[role=combobox][name=plan]').getAttribute('aria-controls')); return !!list && !list.hidden && [...list.querySelectorAll('[role=option]:not([data-empty])')].map(el=>el.textContent).join(',') === 'Plan 201'"));
                 await evaluate("document.querySelector('tr.new-row [aria-label=Cancelar]').click(); document.querySelector('#confirm-ok').click()");
                 await until(() => evaluate("return !document.querySelector('tr.new-row')"));
                 assert.deepEqual(errors, []);
@@ -222,6 +228,255 @@ test('table navigation and spreadsheet work with the real API', {timeout: 90000}
                 assert.equal(await evaluate("return document.querySelector('#account').matches(':modal') && !document.querySelector('#account-management').hidden && document.querySelector('#authentication').hidden"), true);
                 await evaluate("document.querySelector('#close-account').click(); window.dispatchEvent(new Event('sessionexpired'))");
                 assert.equal(await evaluate("return !document.querySelector('#authentication').hidden && !document.querySelector('#identity-form').hidden && document.querySelector('#workspace').hidden && document.querySelector('#login-user').value === '' && !document.querySelector('dialog[open]')"), true);
+            });
+        } finally {
+            const closed = new Promise(resolve => server.close(resolve));
+            server.closeAllConnections();
+            await closed;
+        }
+    });
+});
+
+test('FK comboboxes display isName, filter while typing, filter composite keys and auto-fill parent', {timeout: 90000}, async () => {
+    await withTestDatabase(async ({pool}) => {
+        await initializeUsers(exampleSystem, pool, {username: 'browser', password: 'browser-test-password'});
+        await pool.query("INSERT INTO ssot.pabellones (pab, pabellon, pisos) VALUES ('P1', 'Pabellón 1', 3)");
+        await pool.query("INSERT INTO ssot.planes (plan, descripcion) VALUES (1, 'Plan 1'), (2, 'Plan 2')");
+        await pool.query("INSERT INTO ssot.departamentos (cod_dep, departamento, pabellon) VALUES ('DC', 'Computación', 'P1'), ('DM', 'Matemática', 'P1')");
+        await pool.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, plan, obligatoria) VALUES ('ALG', 'DC', 'Algoritmos', 1, true), ('SO', 'DC', 'Sistemas Operativos', 1, true), ('CAL', 'DM', 'Cálculo', 2, false)");
+        await pool.query("INSERT INTO ssot.estudiantes (legajo, nombre) VALUES ('E001', 'Ana García'), ('E002', 'Bruno Díaz')");
+        await pool.query("INSERT INTO ssot.enrolamientos (legajo, cod_mat, cod_dep, año, cuatrimestre, nota, regularidad) VALUES ('E001', 'ALG', 'DC', 2026, '1C', 9, 'Regular')");
+        const app = express(), auth = createAuthentication(exampleSystem, pool, 'browser-test-secret-with-at-least-32-bytes');
+        const publish = registerEntityEvents(exampleSystem, app, auth);
+        registerAuthApi(exampleSystem, app, pool, auth);
+        registerEntityApi(exampleSystem, app, pool, auth, publish);
+        app.use('/assets', express.static('dist/frontend'));
+        app.use(express.static('src/frontend/public'));
+        const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+        try {
+            await withBrowser(async ({send, evaluate, errors}) => {
+                await send('Emulation.setFocusEmulationEnabled', {enabled: true});
+                await send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 900, deviceScaleFactor: 1, mobile: false});
+                await send('Page.navigate', {url: `http://127.0.0.1:${server.address().port}`});
+                await until(() => evaluate("return typeof document.querySelector('#login-form')?.onsubmit === 'function'"));
+                await evaluate("document.querySelector('#login-user').value='browser'; document.querySelector('#identity-form').requestSubmit(); document.querySelector('#login-password').value='browser-test-password'; document.querySelector('#login-form').requestSubmit();");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && !!document.querySelector('table')"));
+
+                // Acceptance criterion 1: FKs show isName instead of raw code in grid cells.
+                await evaluate("document.querySelector('[data-entity=enrolamientos]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Inscripciones'"));
+                assert.deepEqual(await evaluate(`
+                    const row = document.querySelector('tbody tr');
+                    return {
+                        legajo: row.querySelector('input[role=combobox][name=legajo]')?.value,
+                        cod_mat: row.querySelector('input[role=combobox][name=cod_mat]')?.value,
+                        cod_dep: row.querySelector('input[role=combobox][name=cod_dep]')?.value,
+                    };
+                `), {legajo: 'Ana García', cod_mat: 'Algoritmos', cod_dep: 'Computación'});
+
+                // Target without isName falls back to its PK.
+                await evaluate("document.querySelector('[data-entity=departamentos]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Departamentos'"));
+                assert.equal(await evaluate("return document.querySelector('tbody tr input[role=combobox][name=pabellon]')?.value"), 'P1');
+
+                // inComboBox fields appear in dropdown options while the selected cell displays isName.
+                assert.deepEqual(await evaluate(`return import('/assets/row-editor.js').then(({createRowEditor}) => {
+                    const entity = {
+                        name: 'asignaciones', label: 'Asignaciones',
+                        browsing: {clientRows: 200, pageSize: 10, bulkDeleteLimit: 500},
+                        pk: ['id'],
+                        columns: [
+                            {name: 'id', label: 'ID', type: 'text', nullable: false, writable: true, constraints: {minLength: null, maxLength: null}},
+                            {name: 'curso', label: 'Curso', type: 'text', nullable: false, writable: true, constraints: {minLength: null, maxLength: null}},
+                        ],
+                        inputs: [
+                            {name: 'id', label: 'ID', type: 'text', nullable: false, constraints: {minLength: null, maxLength: null}, optionalOnUpdate: false},
+                            {name: 'curso', label: 'Curso', type: 'text', nullable: false, constraints: {minLength: null, maxLength: null}, optionalOnUpdate: false},
+                        ],
+                        foreignKeys: [{
+                            name: 'curso', entity: 'cursos', fields: {curso: 'codigo'},
+                            displayFields: ['codigo', 'nombre', 'horas'], nameFields: ['nombre'], comboBoxFields: ['horas'],
+                        }],
+                        rows: [], versions: [], window: {kind: 'complete'},
+                    };
+                    const target = {...entity, name: 'cursos', rows: [{codigo: 'M1', nombre: 'Álgebra', horas: 6}, {codigo: 'M2', nombre: 'Física', horas: 4}]};
+                    const sources = [{reference: entity.foreignKeys[0], rows: target.rows, target, load: async () => target}];
+                    const editor = createRowEditor(entity, sources, {id: '1', curso: 'M1'});
+                    const host = document.createElement('div');
+                    host.append(editor.cells[1].field);
+                    document.body.append(host);
+                    const input = host.querySelector('input[role=combobox]');
+                    const initialValue = input.value;
+                    input.focus();
+                    const list = document.getElementById(input.getAttribute('aria-controls'));
+                    const optionTexts = [...list.querySelectorAll('[role=option]')].map(el => el.textContent);
+                    host.remove();
+                    return {initialValue, optionTexts};
+                })`), {initialValue: 'Álgebra', optionTexts: ['Álgebra — 6', 'Física — 4']});
+
+                // Acceptance criteria 2 & 3 on Inscripciones (composite FK materias(cod_mat, cod_dep)).
+                await evaluate("document.querySelector('[data-entity=enrolamientos]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Inscripciones'"));
+                await evaluate("document.querySelector('[aria-label=\"Agregar fila\"]').click()");
+                await until(() => evaluate("return !!document.querySelector('tr.new-row')"));
+
+                // AC2: Combo filters live as the user types, and Enter selects the filtered option.
+                await evaluate(`
+                    const input = document.querySelector('tr.new-row input[role=combobox][name=legajo]');
+                    input.focus();
+                    input.value = 'brun';
+                    input.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                assert.deepEqual(await evaluate(`
+                    const input = document.querySelector('tr.new-row input[role=combobox][name=legajo]');
+                    const list = document.getElementById(input.getAttribute('aria-controls'));
+                    const box = list.getBoundingClientRect();
+                    return {
+                        expanded: input.getAttribute('aria-expanded'),
+                        visible: !list.hidden && box.width > 0 && box.height > 0,
+                        options: [...list.querySelectorAll('[role=option]')].map(el => el.textContent),
+                    };
+                `), {expanded: 'true', visible: true, options: ['Bruno Díaz']});
+                await evaluate(`
+                    const input = document.querySelector('tr.new-row input[role=combobox][name=legajo]');
+                    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', bubbles: true}));
+                `);
+                assert.equal(await evaluate("return document.querySelector('tr.new-row input[role=combobox][name=legajo]').value"), 'Bruno Díaz');
+
+                // AC3a: Choosing the first part of a composite key (cod_dep) filters the second (cod_mat).
+                await evaluate(`
+                    const dep = document.querySelector('tr.new-row input[role=combobox][name=cod_dep]');
+                    dep.focus();
+                    dep.value = 'mat';
+                    dep.dispatchEvent(new Event('input', {bubbles: true}));
+                    const list = document.getElementById(dep.getAttribute('aria-controls'));
+                    list.querySelector('[role=option]').click();
+                `);
+                assert.equal(await evaluate("return document.querySelector('tr.new-row input[role=combobox][name=cod_dep]').value"), 'Matemática');
+                await evaluate("document.querySelector('tr.new-row input[role=combobox][name=cod_mat]').focus()");
+                assert.deepEqual(await evaluate(`
+                    const mat = document.querySelector('tr.new-row input[role=combobox][name=cod_mat]');
+                    const list = document.getElementById(mat.getAttribute('aria-controls'));
+                    return [...list.querySelectorAll('[role=option]')].map(el => el.textContent);
+                `), ['Cálculo']);
+
+                // AC3b: Clearing parent unlocks all children; picking a child while parent is empty auto-fills the parent.
+                await evaluate(`
+                    const dep = document.querySelector('tr.new-row input[role=combobox][name=cod_dep]');
+                    dep.focus();
+                    dep.value = '';
+                    dep.dispatchEvent(new Event('input', {bubbles: true}));
+                    dep.blur();
+                `);
+                assert.equal(await evaluate("return document.querySelector('tr.new-row input[role=combobox][name=cod_dep]').value"), '');
+                await evaluate(`
+                    const mat = document.querySelector('tr.new-row input[role=combobox][name=cod_mat]');
+                    mat.focus();
+                    mat.value = 'sistemas';
+                    mat.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                assert.deepEqual(await evaluate(`
+                    const mat = document.querySelector('tr.new-row input[role=combobox][name=cod_mat]');
+                    const list = document.getElementById(mat.getAttribute('aria-controls'));
+                    return [...list.querySelectorAll('[role=option]')].map(el => el.textContent);
+                `), ['Sistemas Operativos']);
+                await evaluate(`
+                    const mat = document.querySelector('tr.new-row input[role=combobox][name=cod_mat]');
+                    const list = document.getElementById(mat.getAttribute('aria-controls'));
+                    list.querySelector('[role=option]').click();
+                `);
+                assert.deepEqual(await evaluate(`return {
+                    cod_mat: document.querySelector('tr.new-row input[role=combobox][name=cod_mat]').value,
+                    cod_dep: document.querySelector('tr.new-row input[role=combobox][name=cod_dep]').value,
+                }`), {cod_mat: 'Sistemas Operativos', cod_dep: 'Computación'});
+
+                // Saving persists the underlying FK keys to PostgreSQL and displays names in the reloaded grid.
+                await evaluate(`
+                    const row = document.querySelector('tr.new-row');
+                    const year = row.querySelector('[name="año"]');
+                    year.value = '2026';
+                    year.dispatchEvent(new Event('input', {bubbles: true}));
+                    const term = row.querySelector('[name=cuatrimestre]');
+                    term.value = '1C';
+                    term.dispatchEvent(new Event('change', {bubbles: true}));
+                    row.querySelector('[aria-label=Guardar]').click();
+                `);
+                await until(async () => (await pool.query("SELECT count(*)::int AS n FROM ssot.enrolamientos WHERE legajo='E002' AND cod_mat='SO' AND cod_dep='DC'")).rows[0]?.n === 1);
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && !document.querySelector('tr.new-row') && document.querySelectorAll('tbody tr').length === 2"));
+                assert.deepEqual(await evaluate(`
+                    return [...document.querySelectorAll('tbody tr')].map(row => ({
+                        legajo: row.querySelector('input[role=combobox][name=legajo]')?.value,
+                        cod_mat: row.querySelector('input[role=combobox][name=cod_mat]')?.value,
+                        cod_dep: row.querySelector('input[role=combobox][name=cod_dep]')?.value,
+                    }));
+                `), [
+                    {legajo: 'Ana García', cod_mat: 'Algoritmos', cod_dep: 'Computación'},
+                    {legajo: 'Bruno Díaz', cod_mat: 'Sistemas Operativos', cod_dep: 'Computación'},
+                ]);
+
+                // Pressing Escape after typing non-matching text reverts to the committed isName without saving.
+                await evaluate(`
+                    const input = document.querySelector('tbody tr input[role=combobox][name=legajo]');
+                    input.focus();
+                    input.value = 'no-existe';
+                    input.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                assert.equal(await evaluate(`
+                    const input = document.querySelector('tbody tr input[role=combobox][name=legajo]');
+                    return document.getElementById(input.getAttribute('aria-controls')).textContent;
+                `), 'Sin coincidencias');
+                await evaluate(`
+                    const input = document.querySelector('tbody tr input[role=combobox][name=legajo]');
+                    input.dispatchEvent(new KeyboardEvent('keydown', {key: 'Escape', bubbles: true}));
+                `);
+                assert.equal(await evaluate("return document.querySelector('tbody tr input[role=combobox][name=legajo]').value"), 'Ana García');
+
+                // Switching the parent FK on an existing composite-FK row offers all parents, clears incompatible child, filters child, and saves once child is picked.
+                await evaluate(`
+                    const dep = document.querySelector('tbody tr input[role=combobox][name=cod_dep]');
+                    dep.focus();
+                `);
+                assert.deepEqual(await evaluate(`
+                    const dep = document.querySelector('tbody tr input[role=combobox][name=cod_dep]');
+                    return [...document.getElementById(dep.getAttribute('aria-controls')).querySelectorAll('[role=option]')].map(el => el.textContent);
+                `), ['Computación', 'Matemática']);
+                await evaluate(`
+                    const dep = document.querySelector('tbody tr input[role=combobox][name=cod_dep]');
+                    const options = [...document.getElementById(dep.getAttribute('aria-controls')).querySelectorAll('[role=option]')];
+                    options.find(el => el.textContent === 'Matemática').click();
+                `);
+                assert.deepEqual(await evaluate(`
+                    const row = document.querySelector('tbody tr');
+                    return {
+                        cod_dep: row.querySelector('input[role=combobox][name=cod_dep]').value,
+                        cod_mat: row.querySelector('input[role=combobox][name=cod_mat]').value,
+                    };
+                `), {cod_dep: 'Matemática', cod_mat: ''});
+                await evaluate(`
+                    const mat = document.querySelector('tbody tr input[role=combobox][name=cod_mat]');
+                    mat.focus();
+                `);
+                assert.deepEqual(await evaluate(`
+                    const mat = document.querySelector('tbody tr input[role=combobox][name=cod_mat]');
+                    return [...document.getElementById(mat.getAttribute('aria-controls')).querySelectorAll('[role=option]')].map(el => el.textContent);
+                `), ['Cálculo']);
+                await evaluate(`
+                    const mat = document.querySelector('tbody tr input[role=combobox][name=cod_mat]');
+                    document.getElementById(mat.getAttribute('aria-controls')).querySelector('[role=option]').click();
+                `);
+                await until(async () => (await pool.query("SELECT count(*)::int AS n FROM ssot.enrolamientos WHERE legajo='E001' AND cod_mat='CAL' AND cod_dep='DM'")).rows[0]?.n === 1);
+
+                // Clearing a nullable FK via the "Ninguna" option saves null to PostgreSQL.
+                await evaluate("document.querySelector('[data-entity=materias]').click()");
+                await until(() => evaluate("return !document.querySelector('#workspace').disabled && document.querySelector('.sheet-heading h2')?.textContent === 'Materias'"));
+                assert.equal(await evaluate("return document.querySelector('tbody tr input[role=combobox][name=plan]').value"), 'Plan 1');
+                await evaluate(`
+                    const plan = document.querySelector('tbody tr input[role=combobox][name=plan]');
+                    plan.focus();
+                    document.getElementById(plan.getAttribute('aria-controls')).querySelector('[data-empty=true]').click();
+                `);
+                await until(async () => (await pool.query("SELECT plan FROM ssot.materias WHERE cod_mat='ALG' AND cod_dep='DC'")).rows[0]?.plan === null);
+                assert.deepEqual(errors, []);
             });
         } finally {
             const closed = new Promise(resolve => server.close(resolve));

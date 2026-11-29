@@ -372,12 +372,13 @@ export function createFkCombobox(config: FkComboboxConfig): FkComboboxHandle {
             }
             return;
         }
-        if (event.key === 'Escape' && openState) {
+        if (event.key === 'Escape' && (openState || typing)) {
             event.preventDefault();
-            event.stopPropagation();
+            const wasOpen = openState;
             typing = false;
             syncInputText();
             close();
+            if (wasOpen) event.stopPropagation();
         }
     });
 

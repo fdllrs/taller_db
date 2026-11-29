@@ -1,4 +1,4 @@
-import type {EntityCreate, EntityKey, EntityName, EntityResponse, EntityUpdate, DeleteDependencyCheck, EntityQuery} from '../backend/browser-contract.js';
+import type {EntityCreate, EntityKey, EntityName, EntityResponse, EntityRow, EntityUpdate, DeleteDependencyCheck, EntityQuery} from '../backend/browser-contract.js';
 import {ApiRequestError, checkDeleteDependencies, createRow, deleteRows, isAuthenticated, listEntities, updateRow, watchEntities} from './api.js';
 import {createEntityCache} from './entity-cache.js';
 import {entityPage} from './entity-query.js';
@@ -13,6 +13,10 @@ import {loadReferenceSources, type LoadedReferenceSource} from './reference-sour
 import {confirmAction, showDeleteDependencies} from './confirm.js';
 import {scrollCue, updateScrollCues} from './sheet-scroll.js';
 import {createRowEditor, type RowEditor, type Row, type Value} from './row-editor.js';
+import {canonicalRowKey, defaultGridUrlState, formatGridUrl, gridUrlStateToQuery, parseCanonicalRowKey, parseGridUrlState, type GridUrlState} from './grid-url-state.js';
+import {attachGridKeyboard} from './grid-keyboard.js';
+
+type HistoryMode = 'push' | 'replace' | 'none';
 
 let labels: Readonly<Record<string, string>> = {};
 
@@ -25,6 +29,8 @@ const load = cache.load;
 let stopWatching = () => {};
 let invalidateView: (name: EntityName | null) => void = () => {};
 let resumeLive = () => {};
+let restoreViewFocus = () => {};
+let applyUrlState: (state: GridUrlState) => Promise<void> = async () => {};
 let canLeaveView = async () => true;
 let viewGeneration = 0;
 let allEntities: EntityName[] = [];
@@ -35,6 +41,14 @@ function navigateToEntity(name: EntityName): void {
     else void run(() => selectTab(name));
 }
 const navigation = createTableNavigation(navigateToEntity);
+
+function syncUrl(state: GridUrlState, historyMode: HistoryMode): void {
+    if (historyMode === 'none') return;
+    const nextUrl = formatGridUrl(window.location.pathname, state);
+    if (nextUrl === window.location.pathname + window.location.search) return;
+    if (historyMode === 'push') window.history.pushState(null, '', nextUrl);
+    else window.history.replaceState(null, '', nextUrl);
+}
 
 async function run(work: () => Promise<void>): Promise<void> {
     workspace.disabled = true;
@@ -49,6 +63,7 @@ async function run(work: () => Promise<void>): Promise<void> {
         status.textContent = error instanceof Error ? error.message : 'No se pudo completar la operación.';
     } finally {
         workspace.disabled = !isAuthenticated();
+        restoreViewFocus();
         resumeLive();
     }
 }
@@ -58,12 +73,18 @@ function rowKey(entity: EntityResponse, row: Row): EntityKey {
     return Object.fromEntries(entity.pk.map(name => [name, values[name]])) as EntityKey;
 }
 
-async function saveRow(entity: EntityResponse, editor: RowEditor, refresh: () => Promise<void>, previous?: {row: Row; version: string}): Promise<void> {
+async function saveRow(
+    entity: EntityResponse,
+    editor: RowEditor,
+    refresh: () => Promise<void>,
+    previous?: {row: Row; version: string; onSavedKey?: (nextKey: string) => void},
+): Promise<void> {
     editor.problems([]);
     if (!editor.valid()) return;
     await run(async () => {
+        let input: EntityRow;
         try {
-            const input = editor.read();
+            input = editor.read();
             if (previous) await updateRow(entity.name, {key: rowKey(entity, previous.row), row: input,
                 version: previous.version} as EntityUpdate);
             else await createRow(entity.name, input as EntityCreate);
@@ -71,6 +92,7 @@ async function saveRow(entity: EntityResponse, editor: RowEditor, refresh: () =>
             if (error instanceof ApiRequestError) editor.problems(error.problems);
             throw error;
         }
+        previous?.onSavedKey?.(canonicalRowKey(rowKey(entity, {...previous.row, ...input})));
         editor.saved();
         cache.invalidate(entity.name);
         await refresh();
@@ -78,25 +100,46 @@ async function saveRow(entity: EntityResponse, editor: RowEditor, refresh: () =>
     });
 }
 
-async function selectTab(name: EntityName): Promise<void> {
+async function selectTab(name: EntityName, initialState: GridUrlState = defaultGridUrlState(name), historyMode: HistoryMode = 'push'): Promise<void> {
     if (!await canLeaveView()) return;
     currentEntity = name;
     navigation.activate(name);
-    await show(name);
+    await show(name, initialState, historyMode);
 }
 
-async function show(name: EntityName): Promise<void> {
+async function show(name: EntityName, initialState: GridUrlState = defaultGridUrlState(name), historyMode: HistoryMode = 'push'): Promise<void> {
     const generation = ++viewGeneration;
     invalidateView = () => {};
     resumeLive = () => {};
+    restoreViewFocus = () => {};
+    applyUrlState = async () => {};
+    let filter = initialState.filter;
+    let where: NonNullable<EntityQuery['where']> = {...initialState.where};
+    let sortCol = initialState.sort;
+    let sortAsc = initialState.direction !== 'desc';
+    let page = initialState.page;
+    let pinnedColumn: string | null = initialState.pin;
+    let focusedRowKey: string | null = initialState.row ? canonicalRowKey(initialState.row) : null;
+    let focusedColumn: string | null = initialState.col;
+    const query = (): EntityQuery => gridUrlStateToQuery({filter, where, sort: sortCol, direction: sortAsc ? 'asc' : 'desc', page});
     let entity: EntityResponse;
     let sources: LoadedReferenceSource[];
+    let useInitialQuery = Boolean(filter || sortCol || page > 1 || Object.keys(where).length);
     for (;;) {
         try {
-            entity = await load(name);
+            entity = await load(name, useInitialQuery ? query() : {});
             sources = await loadReferenceSources(entity.foreignKeys, load);
             break;
         } catch (error) {
+            if (useInitialQuery && error instanceof ApiRequestError) {
+                useInitialQuery = false;
+                filter = '';
+                where = {};
+                sortCol = '';
+                sortAsc = true;
+                page = 1;
+                continue;
+            }
             // A live change can invalidate a request while a tab is opening.
             if (!(error instanceof DOMException && error.name === 'AbortError') || !isAuthenticated() || generation !== viewGeneration) throw error;
         }
@@ -105,34 +148,57 @@ async function show(name: EntityName): Promise<void> {
     const unit = title.toLowerCase();
 
     if (!isAuthenticated() || generation !== viewGeneration) return;
+    if (sortCol && !entity.columns.some(column => column.name === sortCol)) {
+        sortCol = '';
+        sortAsc = true;
+    }
     let columns = createRowEditor(entity, sources, undefined, false).cells;
 
-    let filter = '';
-    let where: NonNullable<EntityQuery['where']> = {};
-    let sortCol = '';
-    let sortAsc = true;
-    let page = 1;
-    let pinnedColumn: string | null = null;
     let adding: RowEditor | undefined;
     const editors = new Map<Row, RowEditor>();
     const selectedRows = new Map<string, Row>();
     const selectionKey = (row: Row) => JSON.stringify(rowKey(entity, row));
     let selectionCheck = 0;
     const pageSize = entity.browsing.pageSize;
-    const query = (): EntityQuery => ({filter, ...(sortCol ? {sort: sortCol} : {}), direction: sortAsc ? 'asc' : 'desc', page, where});
+    let shouldRestoreFocus = focusedRowKey !== null || focusedColumn !== null;
+    let pendingPageFocus: {targetRow: 'first' | 'last'; column: string} | null = null;
+    let pendingHistoryMode: HistoryMode = historyMode;
+    const currentUrlState = (): GridUrlState => ({
+        entity: name,
+        filter,
+        where,
+        sort: sortCol,
+        direction: sortAsc ? 'asc' : 'desc',
+        page,
+        pin: pinnedColumn,
+        row: parseCanonicalRowKey(focusedRowKey),
+        col: focusedColumn,
+    });
     const dirty = () => !!adding || [...editors.values()].some(editor => editor.dirty());
     canLeaveView = async () => !dirty() || confirmAction({title: 'Descartar borrador',
         message: 'Cambiar de vista descartará los cambios sin guardar. ¿Continuar?', confirmText: 'Descartar', danger: true});
     let queryRevision = 0;
-    const changeQuery = async (nextQuery: EntityQuery): Promise<boolean> => {
+    const changeQuery = async (
+        nextQuery: EntityQuery,
+        nextHistoryMode: HistoryMode = 'push',
+        options?: {restoreFocus?: boolean; pin?: string | null; focus?: {rowKey: string | null; column: string | null}},
+    ): Promise<boolean> => {
         if (!await canLeaveView()) { filterInput.value = filter; return false; }
         filter = nextQuery.filter ?? '';
         where = nextQuery.where ?? {};
         sortCol = nextQuery.sort ?? '';
         sortAsc = nextQuery.direction !== 'desc';
         page = nextQuery.page ?? 1;
+        if (document.activeElement !== filterInput) filterInput.value = filter;
+        if (options?.pin !== undefined) pinnedColumn = options.pin;
+        if (options?.focus !== undefined) {
+            focusedRowKey = options.focus.rowKey;
+            focusedColumn = options.focus.column;
+        }
         adding = undefined;
         editors.clear();
+        pendingHistoryMode = nextHistoryMode;
+        if (options?.restoreFocus) shouldRestoreFocus = true;
         const revision = ++queryRevision;
         table.inert = true;
         try {
@@ -143,7 +209,12 @@ async function show(name: EntityName): Promise<void> {
             return true;
         } catch (error) {
             if (!(error instanceof DOMException && error.name === 'AbortError')) status.textContent = error instanceof Error ? error.message : 'No se pudo cargar la página.';
-        } finally { if (revision === queryRevision) table.inert = false; }
+        } finally {
+            if (revision === queryRevision) {
+                table.inert = false;
+                restoreViewFocus();
+            }
+        }
         return false;
     };
 
@@ -157,7 +228,8 @@ async function show(name: EntityName): Promise<void> {
     filterInput.className = 'filter-input';
     filterInput.placeholder = `Filtrar ${unit}…`;
     filterInput.setAttribute('aria-label', filterInput.placeholder);
-    filterInput.oninput = () => { void changeQuery({...query(), filter: filterInput.value.trim(), page: 1}); };
+    filterInput.value = filter;
+    filterInput.oninput = () => { void changeQuery({...query(), filter: filterInput.value.trim(), page: 1}, 'replace'); };
 
     const selectionStatus = element('span');
     selectionStatus.setAttribute('role', 'status');
@@ -181,6 +253,7 @@ async function show(name: EntityName): Promise<void> {
 
     async function refresh(): Promise<void> {
         const revision = ++queryRevision;
+        pendingRefresh = false;
         try {
             cache.invalidate(name);
             const next = await load(name, query());
@@ -206,6 +279,7 @@ async function show(name: EntityName): Promise<void> {
     resumeLive = () => {
         if (!pendingRefresh || dirty() || workspace.disabled || generation !== viewGeneration) return;
         pendingRefresh = false;
+        if (keyboard.hasFocus()) shouldRestoreFocus = true;
         void run(refresh);
     };
     invalidateView = changed => {
@@ -252,6 +326,7 @@ async function show(name: EntityName): Promise<void> {
             }
             const pin = actionButton(`${pinnedColumn === col.name ? 'Soltar' : 'Fijar'} columna ${col.label}`, 'pin', () => {
                 pinnedColumn = pinnedColumn === col.name ? null : col.name;
+                pendingHistoryMode = 'push';
                 render();
                 scroll.scrollLeft = 0;
                 [...headerRow.cells].find(cell => cell.dataset['column'] === col.name)?.querySelector<HTMLButtonElement>('.column-pin')?.focus();
@@ -338,7 +413,7 @@ async function show(name: EntityName): Promise<void> {
             await deleteRows(entity.name, rows.map(row => rowKey(entity, row)));
             selectedRows.clear();
             cache.invalidate(entity.name);
-            await show(entity.name);
+            await show(entity.name, defaultGridUrlState(entity.name), 'replace');
             status.textContent = `Se eliminaron ${rows.length} filas.`;
             reloaded = true;
         });
@@ -346,6 +421,37 @@ async function show(name: EntityName): Promise<void> {
     }
 
     const tbody = table.createTBody();
+    const keyboard = attachGridKeyboard({
+        tbody,
+        onFocusChange: cell => {
+            if (cell?.rowKey) {
+                focusedRowKey = cell.rowKey;
+                focusedColumn = cell.column;
+                syncUrl(currentUrlState(), 'replace');
+            }
+        },
+        onPageRequest: (delta, targetRow, column) => {
+            const totalPages = Math.max(1, Math.ceil(entityPage(entity, query()).matched / pageSize));
+            const nextPage = page + delta;
+            if (nextPage < 1 || nextPage > totalPages) return;
+            pendingPageFocus = {targetRow, column};
+            void changeQuery({...query(), page: nextPage}, 'push', {restoreFocus: true});
+        },
+    });
+    restoreViewFocus = () => {
+        if (!shouldRestoreFocus || workspace.disabled || table.inert || generation !== viewGeneration) return;
+        shouldRestoreFocus = false;
+        keyboard.restoreFocus({rowKey: focusedRowKey, column: focusedColumn});
+    };
+    applyUrlState = async next => {
+        if (generation !== viewGeneration) return;
+        const rowKeyString = next.row ? canonicalRowKey(next.row) : null;
+        await changeQuery(gridUrlStateToQuery(next), 'none', {
+            restoreFocus: rowKeyString !== null || next.col !== null,
+            pin: next.pin,
+            focus: {rowKey: rowKeyString, column: next.col},
+        });
+    };
     const pagination = element('div');
     pagination.className = 'pagination';
     const pageSpan = element('span');
@@ -423,6 +529,8 @@ async function show(name: EntityName): Promise<void> {
 
         paged.forEach((row, i) => {
             const tr = tbody.insertRow();
+            const keyString = canonicalRowKey(rowKey(entity, row));
+            tr.dataset['rowKey'] = keyString;
             const selected = tr.insertCell();
             selected.className = 'selection-col';
             const checkbox = element('input');
@@ -445,7 +553,17 @@ async function show(name: EntityName): Promise<void> {
                 const editor = createRowEditor(entity, sources, row);
                 const version = entity.versions[entity.rows.findIndex(candidate => candidate === row)]!;
                 for (const cell of editor.cells) cell.field.addEventListener('change', () => {
-                    void saveRow(entity, editor, () => afterSave(editor), {row, version});
+                    if (focusedRowKey !== null || keyboard.hasFocus()) shouldRestoreFocus = true;
+                    void saveRow(entity, editor, () => afterSave(editor), {
+                        row,
+                        version,
+                        onSavedKey: nextKey => {
+                            if (focusedRowKey === keyString) {
+                                focusedRowKey = nextKey;
+                                keyboard.setFocusedRowKey(nextKey);
+                            }
+                        },
+                    });
                 });
                 editors.set(row, editor);
             }
@@ -469,6 +587,19 @@ async function show(name: EntityName): Promise<void> {
         }
         // Anchor the left cue after any pinned column, over the scrolling headers.
         (headerRow.querySelector('.pinned-col') ?? selectTh).append(leftCue);
+        if (pendingPageFocus && paged.length > 0) {
+            const targetRowData = pendingPageFocus.targetRow === 'first' ? paged[0]! : paged[paged.length - 1]!;
+            focusedRowKey = canonicalRowKey(rowKey(entity, targetRowData));
+            focusedColumn = pendingPageFocus.column;
+            pendingPageFocus = null;
+        }
+        keyboard.syncCells(focusedRowKey !== null || focusedColumn !== null ? {rowKey: focusedRowKey, column: focusedColumn} : null);
+        const synced = keyboard.currentCell();
+        focusedRowKey = synced?.rowKey ?? null;
+        focusedColumn = synced?.column ?? null;
+        const mode = pendingHistoryMode;
+        pendingHistoryMode = 'replace';
+        syncUrl(currentUrlState(), mode);
         updateScrollCues(scroll);
     }
 
@@ -514,6 +645,8 @@ initializeAuthentication(active => {
         viewGeneration++;
         invalidateView = () => {};
         resumeLive = () => {};
+        restoreViewFocus = () => {};
+        applyUrlState = async () => {};
         canLeaveView = async () => true;
         currentEntity = null;
         content.replaceChildren();
@@ -526,10 +659,24 @@ initializeAuthentication(active => {
         allEntities = catalog.map(entity => entity.name);
         labels = Object.fromEntries(catalog.map(entity => [entity.name, entity.label]));
         navigation.catalog(catalog);
-        const requested = new URLSearchParams(location.search).get('entity');
-        const initial = requested && allEntities.includes(requested) ? requested : allEntities[0];
-        if (initial) await selectTab(initial);
-        else content.textContent = 'No hay planillas disponibles.';
+        const initial = parseGridUrlState(window.location.search);
+        const target = initial.entity && allEntities.includes(initial.entity) ? initial.entity : allEntities[0];
+        if (target) {
+            const state = initial.entity === target ? initial : defaultGridUrlState(target);
+            await selectTab(target, state, 'replace');
+        } else content.textContent = 'No hay planillas disponibles.';
         stopWatching = watchEntities(name => { cache.invalidate(name); invalidateView(name); });
     });
+});
+
+window.addEventListener('popstate', () => {
+    if (!isAuthenticated() || !allEntities.length) return;
+    const targetState = parseGridUrlState(window.location.search);
+    const targetEntity = targetState.entity && allEntities.includes(targetState.entity) ? targetState.entity : allEntities[0]!;
+    const normalized = targetState.entity === targetEntity ? targetState : defaultGridUrlState(targetEntity);
+    if (targetEntity === currentEntity) {
+        void applyUrlState(normalized);
+    } else {
+        void run(() => selectTab(targetEntity, normalized, 'none'));
+    }
 });

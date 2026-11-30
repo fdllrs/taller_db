@@ -1,6 +1,17 @@
 import type {ApiClient, AuthenticatedUser} from './api.js';
+import {createClubesTab} from './clubes.js';
 import type {NavWidgetOptions} from './nav.js';
 import type {PlayerUrlState, TabId} from './url-state.js';
+
+export type FreeBlockSelection = {
+    readonly club: string;
+    readonly nombreClub: string;
+    readonly cancha: number;
+    readonly nombreCancha: string;
+    readonly fecha: string;
+    readonly horaInicio: string;
+    readonly bloques: number;
+};
 
 export type TabContext = {
     readonly api: ApiClient;
@@ -8,6 +19,7 @@ export type TabContext = {
     readonly urlState: PlayerUrlState;
     readonly navigate: (href: string, options?: {readonly replace?: boolean}) => void;
     readonly createNav: (options: NavWidgetOptions) => HTMLAnchorElement;
+    readonly onSelectFreeBlock?: (selection: FreeBlockSelection) => void;
 };
 
 export type TabCleanup = () => void;
@@ -44,13 +56,7 @@ export const defaultTabs: TabRegistry = {
             renderEmptyShell(container, 'partidas', 'Partidas', 'Todavía no hay Partidas abiertas para mostrar.');
         },
     },
-    clubes: {
-        id: 'clubes',
-        label: 'Clubes',
-        render: container => {
-            renderEmptyShell(container, 'clubes', 'Clubes', 'Todavía no hay Clubes para mostrar en esta vista.');
-        },
-    },
+    clubes: createClubesTab(),
     'mis-reservas': {
         id: 'mis-reservas',
         label: 'Mis reservas',

@@ -1,0 +1,197 @@
+import express, {type Express} from 'express';
+import type {Pool, PoolClient} from 'pg';
+import {
+    completeRecord,
+    instanceProblems,
+    isPlainObject,
+    problem,
+    type Problem,
+    type RecordDef,
+    type RecordInstanceType,
+} from 'system-definition';
+import {
+    ApiFailure,
+    apiErrorHandler,
+    principal,
+    readObject,
+    requireUser,
+    type AuthenticatedUser,
+    type Authentication,
+    type SqlQueryable,
+} from 'ssot2026';
+import {padelContext} from '../system.js';
+
+export type ProcedureParamsDef = RecordDef<typeof padelContext>;
+
+export type ProcedureParams<TParams extends ProcedureParamsDef> = RecordInstanceType<
+    typeof padelContext,
+    TParams
+>;
+
+export type ProcedureContext<TParams> = {
+    readonly db: SqlQueryable;
+    readonly pool: Pool;
+    readonly user: AuthenticatedUser;
+    readonly params: TParams;
+};
+
+export type ProcedureDefinition<
+    TParams extends ProcedureParamsDef = ProcedureParamsDef,
+    TResult = unknown,
+> = {
+    readonly name: string;
+    readonly params: TParams;
+    readonly handler: (ctx: ProcedureContext<ProcedureParams<TParams>>) => Promise<TResult>;
+};
+
+export type AnyProcedureDefinition = {
+    readonly name: string;
+    readonly params: ProcedureParamsDef;
+    readonly handler: (ctx: ProcedureContext<never>) => Promise<unknown>;
+};
+
+export function defineProcedure<TParams extends ProcedureParamsDef, TResult>(
+    definition: ProcedureDefinition<TParams, TResult>,
+): ProcedureDefinition<TParams, TResult> {
+    return definition;
+}
+
+export function procedureError(
+    status: number,
+    codigo: string,
+    message: string,
+    problems: readonly Problem[] = [],
+): ApiFailure {
+    return new ApiFailure(status, message, {problems, codigo});
+}
+
+function shapeProblems(
+    body: unknown,
+    required: readonly string[],
+    optional: readonly string[],
+): readonly Problem[] {
+    if (!isPlainObject(body)) {
+        return [problem(null, 'record.notAnObject', 'blocking')];
+    }
+    const problems: Problem[] = [];
+    for (const name of required) {
+        if (!Object.hasOwn(body, name)) {
+            problems.push(problem(name, 'field.required', 'blocking'));
+        }
+    }
+    for (const name of Object.keys(body)) {
+        if (!required.includes(name) && !optional.includes(name)) {
+            problems.push(problem(name, 'field.unexpected', 'blocking'));
+        }
+    }
+    return problems;
+}
+
+export function parseProcedureParams<TParams extends ProcedureParamsDef>(
+    paramsDef: TParams,
+    body: unknown,
+): ProcedureParams<TParams> {
+    const entries = Object.entries(completeRecord(padelContext, paramsDef));
+    const required = entries.filter(([, field]) => !field.nullable).map(([name]) => name);
+    const optional = entries.filter(([, field]) => field.nullable).map(([name]) => name);
+    let raw: Record<string, unknown>;
+    try {
+        raw = readObject(body, required, optional);
+    } catch {
+        const problems = shapeProblems(body, required, optional);
+        throw procedureError(
+            400,
+            'parametros_invalidos',
+            'Se deben enviar exactamente los campos indicados por la API.',
+            problems,
+        );
+    }
+    const problems = instanceProblems(padelContext, paramsDef, raw);
+    if (problems.length > 0) {
+        throw procedureError(
+            400,
+            'parametros_invalidos',
+            problems.map(p => `${p.field}: ${p.messageKey}`).join('; '),
+            problems,
+        );
+    }
+    return raw as ProcedureParams<TParams>;
+}
+
+export async function withTransaction<T>(
+    pool: Pool,
+    run: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+    const client = await pool.connect();
+    let result: T;
+    try {
+        await client.query('BEGIN');
+        result = await run(client);
+        await client.query('COMMIT');
+    } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+    } finally {
+        client.release();
+    }
+    return result;
+}
+
+export type ArgentinaWindow = {
+    readonly desde: string;
+    readonly hasta: string;
+    readonly horaActual: string;
+};
+
+export async function readArgentinaClock(db: SqlQueryable): Promise<ArgentinaWindow> {
+    const {rows} = await db.query<{
+        readonly desde: string;
+        readonly hasta: string;
+        readonly hora_actual: string;
+    }>(
+        `SELECT localtimestamp::date AS desde,
+                (localtimestamp::date + 14) AS hasta,
+                to_char(localtimestamp, 'HH24:MI') AS hora_actual`,
+    );
+    const row = rows[0]!;
+    return {
+        desde: row.desde,
+        hasta: row.hasta,
+        horaActual: row.hora_actual,
+    };
+}
+
+export function registerProcedures(
+    app: Express,
+    pool: Pool,
+    auth: Authentication,
+    procedures: readonly AnyProcedureDefinition[],
+): void {
+    const router = express.Router();
+    router.use((_req, res, next) => {
+        res.setHeader('Cache-Control', 'no-store');
+        next();
+    });
+    router.use(requireUser(auth));
+    router.use(express.json({limit: '64kb'}));
+
+    for (const procedure of procedures) {
+        router.post(`/${procedure.name}`, async (req, res) => {
+            const user = principal(res);
+            const params = parseProcedureParams(procedure.params, req.body);
+            const result = await procedure.handler({
+                db: pool,
+                pool,
+                user,
+                params: params as never,
+            });
+            res.json(result);
+        });
+    }
+
+    router.use((_req, res) => {
+        res.status(404).json({error: 'Procedimiento desconocido.'});
+    });
+    router.use(apiErrorHandler);
+    app.use('/api/procedimientos', router);
+}

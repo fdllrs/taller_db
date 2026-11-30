@@ -184,6 +184,170 @@ select:focus-visible {
     text-align: center;
 }
 
+.tap {
+    cursor: pointer;
+    text-decoration: none;
+    transition: border-color .15s ease;
+}
+
+.tap:hover {
+    border-color: var(--neon);
+}
+
+.back {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin-bottom: 6px;
+    color: var(--neon);
+    font-weight: 800;
+    text-decoration: none;
+}
+
+.loc {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 800;
+}
+
+.app select {
+    width: 100%;
+    min-height: 48px;
+    padding: 0 14px;
+    border-radius: 12px;
+    border: 1px solid var(--line2);
+    background: var(--panel);
+    color: var(--txt);
+    font-weight: 500;
+    font-size: 17px;
+}
+
+.hs {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    margin: 0 -16px;
+    padding: 10px 16px 6px;
+    scrollbar-width: none;
+}
+
+.cal {
+    position: relative;
+    flex: none;
+    width: 62px;
+    min-height: 84px;
+    padding: 8px 0 7px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    border-radius: 14px;
+    border: 1px solid var(--line2);
+    background: var(--panel);
+    color: var(--txt);
+    text-decoration: none;
+    line-height: 1.05;
+}
+
+.cal i {
+    font-style: normal;
+    font-size: 11px;
+    font-weight: 800;
+    letter-spacing: .08em;
+    color: var(--muted);
+}
+
+.cal b {
+    font-size: 27px;
+    font-weight: 800;
+    margin: 2px 0;
+}
+
+.cal em {
+    position: absolute;
+    top: -7px;
+    left: 50%;
+    transform: translateX(-50%);
+    padding: 1px 6px;
+    border-radius: 6px;
+    background: var(--neon);
+    color: #050605;
+    font-style: normal;
+    font-size: 9px;
+    font-weight: 800;
+    letter-spacing: .08em;
+}
+
+.cal.on,
+.cal[aria-current="page"] {
+    background: var(--neon);
+    border-color: var(--neon);
+    color: #050605;
+}
+
+.cal.on i,
+.cal[aria-current="page"] i {
+    color: #050605;
+}
+
+.cal.on em,
+.cal[aria-current="page"] em {
+    background: #050605;
+    color: var(--neon);
+}
+
+.fechatxt {
+    margin: 6px 0 0;
+    font-size: 18px;
+    font-weight: 800;
+}
+
+.times {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.slot {
+    min-width: 72px;
+    min-height: 44px;
+    padding: 0 12px;
+    border-radius: 12px;
+    border: 1px solid rgba(57, 255, 20, .35);
+    background: var(--neon-dim);
+    color: var(--neon);
+    cursor: pointer;
+}
+
+.slot:hover:not(:disabled) {
+    border-color: var(--neon);
+}
+
+.slot.on {
+    background: var(--neon);
+    border-color: var(--neon);
+    color: #050605;
+}
+
+.slot.busy,
+.slot:disabled {
+    border-color: var(--line);
+    background: var(--bg);
+    color: #444b45;
+    text-decoration: line-through;
+    cursor: default;
+}
+
+.slot-feedback {
+    margin: 14px 0 0;
+    font-size: 15px;
+}
+
 .chip {
     flex: none;
     display: inline-flex;
@@ -410,6 +574,11 @@ select:focus-visible {
 
     .scroll {
         padding: 32px 24px 80px;
+    }
+
+    .hs {
+        margin: 0;
+        padding: 10px 0 6px;
     }
 
     .auth-card {

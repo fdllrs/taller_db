@@ -7,6 +7,7 @@ export type NavWidgetOptions = {
     readonly href: string;
     readonly label: string;
     readonly onNavigate: (href: string, event: MouseEvent) => void;
+    readonly content?: readonly (string | Node)[];
     readonly active?: boolean;
     readonly className?: string;
     readonly ariaLabel?: string;
@@ -37,7 +38,11 @@ export function createNavWidget(options: NavWidgetOptions): HTMLAnchorElement {
     const classes = ['nav-widget'];
     if (options.className) classes.push(options.className);
     link.className = classes.join(' ');
-    link.textContent = options.label;
+    if (options.content !== undefined) {
+        link.append(...options.content);
+    } else {
+        link.textContent = options.label;
+    }
     if (options.ariaLabel !== undefined) link.setAttribute('aria-label', options.ariaLabel);
     if (options.title !== undefined) link.title = options.title;
     if (options.dataset) {

@@ -18,6 +18,17 @@ import {
     ApiRequestError,
     createApiClient,
 } from '../front-jugadores/dist/api.js';
+import {
+    computeValidStarts,
+    dateRange,
+    formatFechaCorta,
+    formatFechaLarga,
+    formatFechaTile,
+    formatHorario,
+    formatRango,
+} from '../front-jugadores/dist/format.js';
+import {createClubesTab} from '../front-jugadores/dist/clubes.js';
+import {parseUrlState as parseState} from '../front-jugadores/dist/url-state.js';
 
 function withFakeDom(run) {
     const previousDocument = globalThis.document;
@@ -97,6 +108,10 @@ function withFakeDom(run) {
                 const list = listeners.get(type) ?? [];
                 list.push(fn);
                 listeners.set(type, list);
+            },
+            children: [],
+            append(...nodes) {
+                this.children.push(...nodes);
             },
             dispatch(type, init = {}) {
                 const event = {
@@ -223,6 +238,20 @@ test('createNavWidget renders <a data-nav-widget> with active state and intercep
         const blocked = disabled.dispatch('click');
         assert.equal(blocked.defaultPrevented, true);
         assert.equal(navigated.length, 1);
+
+        const richChild = document.createElement('span');
+        richChild.textContent = 'Pádel Palermo';
+        const richCard = createNavWidget({
+            href: '?tab=clubes&club=palermo',
+            label: 'Pádel Palermo',
+            className: 'card tap',
+            content: [richChild],
+            onNavigate: href => navigated.push(href),
+        });
+        assert.equal(richCard.children.length, 1);
+        assert.equal(richCard.children[0].textContent, 'Pádel Palermo');
+        richCard.dispatch('click');
+        assert.deepEqual(navigated, ['?tab=clubes', '?tab=clubes&club=palermo']);
     });
 });
 
@@ -247,6 +276,8 @@ test('api client keeps session strictly in memory, passes verbatim backend error
         {status: 401, body: {error: 'No existe usuario con esas credenciales.'}},
         // 7. login success
         {status: 200, body: {token: 'tok-login', expiresIn: 86400, user: {id: 'u1', usuario: 'ana'}}},
+        // 7b. getReservationWindow success
+        {status: 200, body: {desde: '2026-11-29', hasta: '2026-12-13'}},
         // 8. procedure 401 — MUST clear session and trigger onSessionExpired!
         {status: 401, body: {error: 'La sesión venció o no es válida.', codigo: 'sin_sesion'}},
     ];
@@ -329,6 +360,13 @@ test('api client keeps session strictly in memory, passes verbatim backend error
     assert.equal(loginSession.token, 'tok-login');
     assert.equal(api.isAuthenticated(), true);
 
+    // 7b. getReservationWindow sends GET with Bearer token.
+    const win = await api.getReservationWindow();
+    assert.deepEqual(win, {desde: '2026-11-29', hasta: '2026-12-13'});
+    assert.equal(calls.at(-1).url, '/jugadores/ventana');
+    assert.equal(calls.at(-1).init.method, 'GET');
+    assert.equal(calls.at(-1).init.headers.Authorization, 'Bearer tok-login');
+
     // 8. 401 on protected endpoint clears session and notifies onSessionExpired.
     await assert.rejects(
         () => api.callProcedure('mis_reservas'),
@@ -363,4 +401,330 @@ test('api client clears session even when logout fails and falls back cleanly on
         err => err instanceof ApiRequestError && err.status === 502 && err.message === 'Error del servidor (HTTP 502).',
     );
     assert.equal(api.isAuthenticated(), false);
+});
+
+test('formatHorario collapses consecutive days with matching hours and formats closed days', () => {
+    assert.equal(formatHorario([]), 'Lun a Dom cerrado');
+
+    assert.equal(
+        formatHorario([
+            {dia_semana: 6, apertura: '08:00', cierre: '24:00'},
+            {dia_semana: 1, apertura: '08:00', cierre: '24:00'},
+            {dia_semana: 2, apertura: '08:00', cierre: '24:00'},
+            {dia_semana: 3, apertura: '08:00', cierre: '24:00'},
+            {dia_semana: 4, apertura: '08:00', cierre: '24:00'},
+            {dia_semana: 5, apertura: '08:00', cierre: '24:00'},
+        ]),
+        'Lun a Sáb 8 a 24 · Dom cerrado',
+    );
+
+    assert.equal(
+        formatHorario([
+            {dia_semana: 1, apertura: '09:00', cierre: '23:00'},
+            {dia_semana: 2, apertura: '09:00', cierre: '23:00'},
+            {dia_semana: 3, apertura: '09:00', cierre: '23:00'},
+            {dia_semana: 4, apertura: '09:00', cierre: '23:00'},
+            {dia_semana: 5, apertura: '09:00', cierre: '23:00'},
+            {dia_semana: 6, apertura: '09:00', cierre: '22:00'},
+            {dia_semana: 7, apertura: '09:00', cierre: '22:00'},
+        ]),
+        'Lun a Vie 9 a 23 · Sáb a Dom 9 a 22',
+    );
+
+    assert.equal(
+        formatHorario([
+            {dia_semana: 1, apertura: '08:30', cierre: '23:30'},
+            {dia_semana: 2, apertura: '08:30', cierre: '23:30'},
+            {dia_semana: 3, apertura: '08:30', cierre: '23:30'},
+            {dia_semana: 4, apertura: '08:30', cierre: '23:30'},
+            {dia_semana: 5, apertura: '08:30', cierre: '23:30'},
+            {dia_semana: 6, apertura: '09:00', cierre: '21:00'},
+            {dia_semana: 7, apertura: '09:00', cierre: '21:00'},
+        ]),
+        'Lun a Vie 8:30 a 23:30 · Sáb a Dom 9 a 21',
+    );
+
+    assert.equal(
+        formatHorario([
+            {dia_semana: 1, apertura: '10:00', cierre: '20:00'},
+            {dia_semana: 3, apertura: '10:00', cierre: '20:00'},
+        ]),
+        'Lun 10 a 20 · Mar cerrado · Mié 10 a 20 · Jue a Dom cerrado',
+    );
+});
+
+test('date and block helpers format dates as dates, cross month/year boundaries, and compute valid start times', () => {
+    assert.deepEqual(formatFechaTile('2026-11-25'), {dow: 'MIÉ', day: '25', month: 'NOV'});
+    assert.equal(formatFechaCorta('2026-11-25'), 'Mié 25 nov');
+    assert.equal(formatFechaLarga('2026-11-25'), 'Miércoles 25 de noviembre');
+
+    assert.deepEqual(dateRange('2026-12-30', '2027-01-02'), [
+        '2026-12-30',
+        '2026-12-31',
+        '2027-01-01',
+        '2027-01-02',
+    ]);
+
+    assert.equal(formatRango('19:00', 2), '19:00 – 20:00');
+    assert.equal(formatRango('23:00', 2), '23:00 – 24:00');
+    assert.equal(formatRango('19:30', 3), '19:30 – 21:00');
+
+    const blocks = [
+        {hora: '18:00', libre: true},
+        {hora: '18:30', libre: true},
+        {hora: '19:00', libre: true},
+        {hora: '19:30', libre: false},
+        {hora: '20:00', libre: true},
+        {hora: '20:30', libre: true},
+    ];
+    assert.deepEqual(computeValidStarts(blocks, 2), ['18:00', '18:30', '20:00']);
+    assert.deepEqual(computeValidStarts(blocks, 3), ['18:00']);
+    assert.deepEqual(computeValidStarts(blocks, 4), []);
+});
+
+test('createClubesTab renders locality selector, club list, and club blocks with nav widgets and onSelectFreeBlock hook', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    withFakeDom(() => {
+        // Fake DOM node enhancement for container tree queries.
+    });
+
+    const previousDocument = globalThis.document;
+    function createDomNode(tagName) {
+        const attrs = new Map();
+        const classes = new Set();
+        const listeners = new Map();
+        const children = [];
+        const syncClassAttr = () => {
+            if (classes.size === 0) attrs.delete('class');
+            else attrs.set('class', [...classes].join(' '));
+        };
+        const dataset = new Proxy({}, {
+            get(_target, prop) {
+                if (typeof prop !== 'string') return undefined;
+                return attrs.get('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()));
+            },
+            set(_target, prop, value) {
+                if (typeof prop !== 'string') return false;
+                attrs.set('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()), String(value));
+                return true;
+            },
+            deleteProperty(_target, prop) {
+                if (typeof prop !== 'string') return false;
+                attrs.delete('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()));
+                return true;
+            },
+        });
+        const node = {
+            tagName: tagName.toUpperCase(),
+            dataset,
+            children,
+            textContent: '',
+            value: '',
+            disabled: false,
+            type: '',
+            selected: false,
+            classList: {
+                add(...names) { for (const n of names) if (n) classes.add(n); syncClassAttr(); },
+                remove(...names) { for (const n of names) classes.delete(n); syncClassAttr(); },
+                toggle(n, force) {
+                    const active = force === undefined ? !classes.has(n) : force;
+                    if (active) classes.add(n);
+                    else classes.delete(n);
+                    syncClassAttr();
+                    return active;
+                },
+                contains(n) { return classes.has(n); },
+            },
+            get className() { return attrs.get('class') ?? ''; },
+            set className(v) {
+                classes.clear();
+                for (const p of String(v).split(/\s+/).filter(Boolean)) classes.add(p);
+                syncClassAttr();
+            },
+            get href() { return attrs.get('href') ?? ''; },
+            set href(v) { attrs.set('href', String(v)); },
+            get title() { return attrs.get('title') ?? ''; },
+            set title(v) { attrs.set('title', String(v)); },
+            get target() { return attrs.get('target') ?? ''; },
+            set target(v) { attrs.set('target', String(v)); },
+            setAttribute(name, v) {
+                attrs.set(name, String(v));
+                if (name === 'class') {
+                    classes.clear();
+                    for (const p of String(v).split(/\s+/).filter(Boolean)) classes.add(p);
+                }
+            },
+            getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+            hasAttribute(name) { return attrs.has(name); },
+            removeAttribute(name) { attrs.delete(name); },
+            append(...items) {
+                for (const item of items) {
+                    children.push(typeof item === 'string' ? {tagName: '#TEXT', textContent: item, children: []} : item);
+                }
+            },
+            replaceChildren(...items) {
+                children.length = 0;
+                node.append(...items);
+            },
+            addEventListener(type, fn) {
+                const list = listeners.get(type) ?? [];
+                list.push(fn);
+                listeners.set(type, list);
+            },
+            dispatch(type, init = {}) {
+                const event = {
+                    type,
+                    button: 0,
+                    ctrlKey: false,
+                    metaKey: false,
+                    shiftKey: false,
+                    altKey: false,
+                    defaultPrevented: false,
+                    preventDefault() { this.defaultPrevented = true; },
+                    ...init,
+                };
+                for (const fn of listeners.get(type) ?? []) fn(event);
+                return event;
+            },
+            findAll(pred) {
+                const out = [];
+                const walk = cur => {
+                    if (pred(cur)) out.push(cur);
+                    for (const ch of cur.children ?? []) walk(ch);
+                };
+                walk(node);
+                return out;
+            },
+        };
+        return node;
+    }
+
+    globalThis.document = {createElement(tag) { return createDomNode(tag); }};
+    return (async () => {
+        try {
+            const navigated = [];
+            const selections = [];
+            const apiCalls = [];
+            const mockApi = {
+                getSession: () => ({token: 't', expiresIn: 3600, user: {id: 'u1', usuario: 'ana'}}),
+                getUser: () => ({id: 'u1', usuario: 'ana'}),
+                isAuthenticated: () => true,
+                clearSession: () => {},
+                register: async () => { throw new Error('unused'); },
+                login: async () => { throw new Error('unused'); },
+                logout: async () => {},
+                async getReservationWindow() {
+                    apiCalls.push(['window']);
+                    return {desde: '2026-11-29', hasta: '2026-12-01'};
+                },
+                async callProcedure(name, params) {
+                    apiCalls.push([name, params]);
+                    if (name === 'listar_localidades') {
+                        return [
+                            {provincia: 'caba', nombre_provincia: 'Ciudad Autónoma de Buenos Aires', localidad: 'palermo', nombre: 'Palermo'},
+                        ];
+                    }
+                    if (name === 'listar_clubes') {
+                        return [
+                            {
+                                club: 'palermo',
+                                nombre: 'Pádel Palermo',
+                                canchas: [{cancha: 1, nombre: 'Cancha 1'}],
+                                horario: [{dia_semana: 1, apertura: '08:00', cierre: '24:00'}],
+                            },
+                        ];
+                    }
+                    if (name === 'ver_club') {
+                        return {
+                            club: 'palermo',
+                            nombre: 'Pádel Palermo',
+                            horario: {apertura: '18:00', cierre: '20:00'},
+                            canchas: [{
+                                cancha: 1,
+                                nombre: 'Cancha 1',
+                                bloques: [
+                                    {hora: '18:00', libre: false},
+                                    {hora: '18:30', libre: true},
+                                    {hora: '19:00', libre: true},
+                                    {hora: '19:30', libre: true},
+                                ],
+                            }],
+                        };
+                    }
+                    throw new Error(`Unexpected procedure ${name}`);
+                },
+            };
+
+            const tab = createClubesTab({
+                onSelectFreeBlock: selection => selections.push(selection),
+            });
+
+            // 1. Clubes list screen.
+            const listContainer = createDomNode('div');
+            const cleanupList = tab.render(listContainer, {
+                api: mockApi,
+                user: {id: 'u1', usuario: 'ana'},
+                urlState: parseState('?tab=clubes'),
+                navigate: href => navigated.push(href),
+                createNav: opts => {
+                    const link = createDomNode('a');
+                    link.setAttribute('href', opts.href);
+                    link.dataset['navWidget'] = '';
+                    if (opts.content) link.append(...opts.content);
+                    else link.textContent = opts.label;
+                    link.addEventListener('click', e => { e.preventDefault(); opts.onNavigate(opts.href, e); });
+                    return link;
+                },
+            });
+            await flush();
+            await flush();
+
+            const cards = listContainer.findAll(n => n.tagName === 'A' && n.hasAttribute('data-nav-widget'));
+            assert.equal(cards.length, 1);
+            assert.equal(cards[0].getAttribute('href'), '?tab=clubes&provincia=caba&localidad=palermo&club=palermo');
+            cleanupList?.();
+
+            // 2. Club detail screen + clicking a free block invokes onSelectFreeBlock.
+            const detailContainer = createDomNode('div');
+            const cleanupDetail = tab.render(detailContainer, {
+                api: mockApi,
+                user: {id: 'u1', usuario: 'ana'},
+                urlState: parseState('?tab=clubes&provincia=caba&localidad=palermo&club=palermo&fecha=2026-11-30'),
+                navigate: href => navigated.push(href),
+                createNav: opts => {
+                    const link = createDomNode('a');
+                    link.setAttribute('href', opts.href);
+                    link.dataset['navWidget'] = '';
+                    if (opts.content) link.append(...opts.content);
+                    else link.textContent = opts.label;
+                    link.addEventListener('click', e => { e.preventDefault(); opts.onNavigate(opts.href, e); });
+                    return link;
+                },
+            });
+            await flush();
+            await flush();
+
+            const slots = detailContainer.findAll(n => n.tagName === 'BUTTON' && n.dataset?.slotHora !== undefined);
+            assert.equal(slots.length, 4);
+            assert.equal(slots[0].disabled, true); // 18:00 occupied
+            assert.equal(slots[1].disabled, false); // 18:30 free for 1 h
+            assert.equal(slots[2].disabled, false); // 19:00 free for 1 h
+            assert.equal(slots[3].disabled, true); // 19:30 cannot fit 1 h before 20:00
+
+            slots[1].dispatch('click');
+            assert.deepEqual(selections, [{
+                club: 'palermo',
+                nombreClub: 'Pádel Palermo',
+                cancha: 1,
+                nombreCancha: 'Cancha 1',
+                fecha: '2026-11-30',
+                horaInicio: '18:30',
+                bloques: 2,
+            }]);
+            cleanupDetail?.();
+        } finally {
+            if (previousDocument === undefined) delete globalThis.document;
+            else globalThis.document = previousDocument;
+        }
+    })();
 });

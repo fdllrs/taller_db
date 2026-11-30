@@ -1,8 +1,14 @@
 import assert from 'node:assert/strict';
+import {dirname, join} from 'node:path';
 import test from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {createValidatedPool, loadTabData} from 'ssot2026';
 import {startPadelServer} from '../dist/server.js';
+import {padelSystem} from '../dist/system.js';
 import {withBrowser, until} from './helpers/browser.mjs';
 import {withPadelDatabase} from './helpers/database.mjs';
+
+const dataDir = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
 
 const TEST_SECRET = 'padel-browser-test-jwt-secret-with-more-than-32-bytes';
 const skipBrowser = process.env['BROWSER_BIN'] ? false : 'Set BROWSER_BIN to run browser verification';
@@ -264,6 +270,227 @@ test('Front de Jugadores: auth, verbatim errors, memory-only session, URL tabs, 
                 await pointerClick('[data-logout]');
                 await until(() => evaluate("return !!document.querySelector('[data-auth-form=\"login\"]')"), 'login after logout');
                 assert.equal(await evaluate('return window.location.search'), '?tab=clubes');
+
+                assert.deepEqual(errors, []);
+            });
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('Front de Jugadores Clubes tab: localities, horario formatting, club day/court blocks, URL state & nav widget', {
+    timeout: 90000,
+    skip: skipBrowser,
+}, async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+
+        // Compute relative dates from PostgreSQL Argentina clock.
+        const {rows: [clock]} = await validatedPool.query(
+            `SELECT localtimestamp::date AS hoy,
+                    (
+                        SELECT (localtimestamp::date + offset_dias)
+                        FROM generate_series(0, 14) AS offset_dias
+                        WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 7
+                        LIMIT 1
+                    ) AS proximo_domingo,
+                    (
+                        SELECT (localtimestamp::date + offset_dias)
+                        FROM generate_series(1, 14) AS offset_dias
+                        WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
+                        LIMIT 1
+                    ) AS proximo_habil`,
+        );
+
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const origin = `http://127.0.0.1:${started.port}`;
+            await withBrowser(async ({send, evaluate, errors, pages}) => {
+                async function pointerClick(selector, {modifiers = 0} = {}) {
+                    const box = await evaluate(`
+                        const el = document.querySelector(${JSON.stringify(selector)});
+                        if (!el) throw new Error('Missing element: ' + ${JSON.stringify(selector)});
+                        el.scrollIntoView({block: 'center', inline: 'center'});
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0) throw new Error('Hidden element: ' + ${JSON.stringify(selector)});
+                        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+                    `);
+                    await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: box.x, y: box.y, modifiers});
+                    await send('Input.dispatchMouseEvent', {type: 'mousePressed', x: box.x, y: box.y, button: 'left', modifiers, clickCount: 1});
+                    await send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: box.x, y: box.y, button: 'left', modifiers, clickCount: 1});
+                }
+
+                await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});
+                await send('Page.navigate', {url: `${origin}/jugadores?tab=clubes&modo=registro`});
+                await until(() => evaluate("return !!document.querySelector('[data-auth-form=\"register\"]')"), 'register form');
+
+                await evaluate(`
+                    document.querySelector('input[name="usuario"]').value = 'jugador_clubes_ui';
+                    document.querySelector('input[name="contrasena"]').value = 'padel_jugador_2026';
+                    document.querySelector('[data-auth-form]').requestSubmit();
+                `);
+                await until(() => evaluate("return document.querySelectorAll('[data-club-card]').length === 2"), 'palermo clubs');
+
+                // Seed a reservation on proximo_habil on Cancha 1 at 19:00-20:00.
+                await validatedPool.query(
+                    `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
+                     VALUES ('palermo', 1, $1, '19:00', 'jugador_clubes_ui', NULL)`,
+                    [clock.proximo_habil],
+                );
+                await validatedPool.query(
+                    `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
+                     VALUES ('palermo', 1, $1, '19:00', '19:00'), ('palermo', 1, $1, '19:30', '19:00')`,
+                    [clock.proximo_habil],
+                );
+
+                // Locality select only shows localidades with clubs (Palermo & Vicente López, not Belgrano).
+                const locOptions = await evaluate(`
+                    return [...document.querySelectorAll('[data-localidad-select] option')].map(o => o.textContent);
+                `);
+                assert.deepEqual(locOptions, [
+                    'Palermo, Ciudad Autónoma de Buenos Aires',
+                    'Vicente López, Provincia de Buenos Aires',
+                ]);
+
+                // Club cards are <a data-nav-widget> with formatted Horario text.
+                const palermoCards = await evaluate(`
+                    return [...document.querySelectorAll('[data-club-card]')].map(el => ({
+                        tag: el.tagName,
+                        nav: el.hasAttribute('data-nav-widget'),
+                        club: el.dataset.clubCard,
+                        text: el.textContent,
+                    }));
+                `);
+                assert.equal(palermoCards[0].tag, 'A');
+                assert.equal(palermoCards[0].nav, true);
+                assert.match(palermoCards[0].text, /Hollywood Pádel/);
+                assert.match(palermoCards[0].text, /Lun a Vie 9 a 23 · Sáb a Dom 9 a 22/);
+                assert.match(palermoCards[1].text, /Pádel Palermo/);
+                assert.match(palermoCards[1].text, /Lun a Sáb 8 a 24 · Dom cerrado/);
+
+                // Switch locality to Vicente López -> updates URL and lists Olivos Pádel Club.
+                await evaluate(`
+                    const sel = document.querySelector('[data-localidad-select]');
+                    sel.selectedIndex = 1;
+                    sel.dispatchEvent(new Event('change', {bubbles: true}));
+                `);
+                await until(() => evaluate("return !!document.querySelector('[data-club-card=\"olivos\"]')"), 'olivos card');
+                assert.equal(
+                    await evaluate('return window.location.search'),
+                    '?tab=clubes&provincia=pba&localidad=vicente_lopez',
+                );
+                assert.match(
+                    await evaluate("return document.querySelector('[data-club-card=\"olivos\"]').textContent"),
+                    /Lun a Vie 8:30 a 23:30 · Sáb a Dom 9 a 21/,
+                );
+
+                // Switch back to Palermo and Ctrl+click Palermo card -> opens new tab.
+                await evaluate(`
+                    const sel = document.querySelector('[data-localidad-select]');
+                    sel.selectedIndex = 0;
+                    sel.dispatchEvent(new Event('change', {bubbles: true}));
+                `);
+                await until(() => evaluate("return !!document.querySelector('[data-club-card=\"palermo\"]')"), 'palermo card back');
+                const pagesBefore = (await pages()).length;
+                await pointerClick('[data-club-card="palermo"]', {modifiers: 2});
+                await until(async () => (await pages()).length === pagesBefore + 1, 'ctrl+click club card new tab');
+
+                // Plain-click Pádel Palermo -> opens club detail view.
+                await pointerClick('[data-club-card="palermo"]');
+                await until(() => evaluate("return !!document.querySelector('[data-club-days]')"), 'club detail days');
+                assert.equal(
+                    await evaluate('return window.location.search'),
+                    '?tab=clubes&provincia=caba&localidad=palermo&club=palermo',
+                );
+
+                // 15 date tiles rendered as <a data-nav-widget>; day 0 displays date parts + HOY badge (never bare "Hoy").
+                const dayMeta = await evaluate(`
+                    const tiles = [...document.querySelectorAll('[data-club-date]')];
+                    return {
+                        count: tiles.length,
+                        firstTag: tiles[0].tagName,
+                        firstNav: tiles[0].hasAttribute('data-nav-widget'),
+                        firstDate: tiles[0].dataset.clubDate,
+                        firstText: tiles[0].textContent,
+                        hasDateTitle: document.querySelector('[data-club-fecha]').textContent.length > 5,
+                    };
+                `);
+                assert.equal(dayMeta.count, 15);
+                assert.equal(dayMeta.firstTag, 'A');
+                assert.equal(dayMeta.firstNav, true);
+                assert.equal(dayMeta.firstDate, clock.hoy);
+                assert.match(dayMeta.firstText, /\d+/);
+                assert.match(dayMeta.firstText, /HOY/);
+                assert.equal(dayMeta.hasDateTitle, true);
+
+                // Click Sunday tile -> closed message.
+                await pointerClick(`[data-club-date="${clock.proximo_domingo}"]`);
+                await until(() => evaluate("return !!document.querySelector('[data-club-closed]')"), 'closed sunday');
+
+                // Click weekday tile -> shows occupied 19:00/19:30 on Cancha 1 and free 20:00.
+                await pointerClick(`[data-club-date="${clock.proximo_habil}"]`);
+                await until(() => evaluate("return !!document.querySelector('[data-cancha-card=\"1\"] [data-slot-hora=\"19:00\"]')"), 'weekday blocks');
+
+                const slotStates = await evaluate(`
+                    const c1 = document.querySelector('[data-cancha-card="1"]');
+                    const c2 = document.querySelector('[data-cancha-card="2"]');
+                    return {
+                        c1_1900: c1.querySelector('[data-slot-hora="19:00"]').disabled,
+                        c1_1930: c1.querySelector('[data-slot-hora="19:30"]').disabled,
+                        c1_1830: c1.querySelector('[data-slot-hora="18:30"]').disabled,
+                        c1_2000: c1.querySelector('[data-slot-hora="20:00"]').disabled,
+                        c1_2330: c1.querySelector('[data-slot-hora="23:30"]').disabled,
+                        c2_1900: c2.querySelector('[data-slot-hora="19:00"]').disabled,
+                    };
+                `);
+                assert.deepEqual(slotStates, {
+                    c1_1900: true, // reserved
+                    c1_1930: true, // reserved
+                    c1_1830: true, // only 30m before reserved 19:00 -> cannot fit 1 h
+                    c1_2000: false, // free
+                    c1_2330: true, // only 30m before 24:00 -> cannot fit 1 h
+                    c2_1900: false, // Cancha 2 free at 19:00
+                });
+
+                // Switch duration to 1 h 30 (3 blocks) -> 18:00 can no longer fit 1h30 before 19:00 reservation.
+                await pointerClick('[data-duracion="3"]');
+                await until(() => evaluate("return document.querySelector('[data-cancha-card=\"1\"] [data-slot-hora=\"18:00\"]').disabled === true"), '1h30 disables 18:00');
+                assert.equal(
+                    await evaluate("return document.querySelector('[data-cancha-card=\"1\"] [data-slot-hora=\"20:00\"]').disabled"),
+                    false,
+                );
+
+                // Click free slot -> marks selected and displays feedback.
+                await pointerClick('[data-cancha-card="1"] [data-slot-hora="20:00"]');
+                await until(() => evaluate("return !document.querySelector('[data-slot-selected]').hidden"), 'slot selected feedback');
+                assert.match(
+                    await evaluate("return document.querySelector('[data-slot-selected]').textContent"),
+                    /Cancha 1 · 20:00 – 21:30/,
+                );
+
+                // Desktop width check -> no horizontal overflow.
+                await send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+                await until(() => evaluate('return window.innerWidth === 1280'), 'desktop 1280');
+                assert.equal(
+                    await evaluate('return document.documentElement.scrollWidth > document.documentElement.clientWidth'),
+                    false,
+                );
+
+                // Back link returns to Clubes list.
+                await pointerClick('[data-club-back]');
+                await until(() => evaluate("return !!document.querySelector('[data-club-card=\"palermo\"]')"), 'back to clubs list');
+                assert.equal(
+                    await evaluate('return window.location.search'),
+                    '?tab=clubes&provincia=caba&localidad=palermo',
+                );
 
                 assert.deepEqual(errors, []);
             });

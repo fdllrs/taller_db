@@ -57,6 +57,8 @@
         "test:front-jugadores": "npm run build && node --test test/front-jugadores.test.mjs",
         "test:migrations": "npm run build && node --env-file-if-exists=.env --test test/migrations.test.mjs",
         "test:data": "npm run build && node --env-file-if-exists=.env --test test/data.integration.test.mjs",
+        "test:procedures": "npm run build && node --env-file-if-exists=.env --test test/procedures.integration.test.mjs",
+        "test:procedures:coverage": "npm run build && c8 --all --src dist/procedures --include 'dist/procedures/**' --per-file --check-coverage --lines 100 --branches 100 --functions 100 --statements 100 --reporter=text --reporter=text-summary node --env-file-if-exists=.env --test test/procedures.integration.test.mjs",
         "test:server": "npm run build && node --env-file-if-exists=.env --test test/server.integration.test.mjs",
         "test:browser": "npm run build && node --env-file-if-exists=.env --test test/front-jugadores.browser.test.mjs",
         "test": "npm run build && node --env-file-if-exists=.env --test test/*.test.mjs"

@@ -1,8 +1,10 @@
 import {join, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import express, {type Express} from 'express';
+import type {Pool} from 'pg';
 import {
     createApp,
+    requireUser,
     startServer,
     type Authentication,
     type CreateAppOptions,
@@ -12,6 +14,7 @@ import {
     type StartServerOptions,
 } from 'ssot2026';
 import {databaseConfig} from './database.js';
+import {readArgentinaClock, registerProcedureApi} from './procedures/index.js';
 import {padelSystem, type PadelSystem} from './system.js';
 
 export type StartPadelServerOptions = StartServerOptions;
@@ -20,17 +23,23 @@ export type CreatePadelAppOptions = CreateAppOptions;
 export const FRONT_JUGADORES_MOUNT = '/jugadores';
 const frontJugadoresDir = fileURLToPath(new URL('../front-jugadores', import.meta.url));
 
-function registerFrontJugadores(app: Express): void {
+function registerFrontJugadores(app: Express, pool: Pool, auth: Authentication): void {
     app.get([FRONT_JUGADORES_MOUNT, `${FRONT_JUGADORES_MOUNT}/`], (_req, res) => {
         res.sendFile('index.html', {root: frontJugadoresDir});
+    });
+    app.get(`${FRONT_JUGADORES_MOUNT}/ventana`, requireUser(auth), async (_req, res) => {
+        const {desde, hasta} = await readArgentinaClock(pool);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json({desde, hasta});
     });
     app.use(`${FRONT_JUGADORES_MOUNT}/styles`, express.static(join(frontJugadoresDir, 'styles')));
     app.use(`${FRONT_JUGADORES_MOUNT}/dist`, express.static(join(frontJugadoresDir, 'dist')));
 }
 
 // Extensibility hook where downstream tickets (#22-#29) register procedures and static fronts.
-export const registerPadelRoutes: ExtraRoutes = (app, _pool, _auth) => {
-    registerFrontJugadores(app);
+export const registerPadelRoutes: ExtraRoutes = (app, pool, auth) => {
+    registerProcedureApi(app, pool, auth);
+    registerFrontJugadores(app, pool, auth);
 };
 
 function composeExtraRoutes(extraRoutes?: ExtraRoutes): ExtraRoutes {

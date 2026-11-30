@@ -9,6 +9,11 @@ export type AuthSession = {
     readonly user: AuthenticatedUser;
 };
 
+export type ReservationWindow = {
+    readonly desde: string;
+    readonly hasta: string;
+};
+
 export type ApiProblem = {
     readonly field: string | null;
     readonly messageKey: string;
@@ -62,6 +67,7 @@ export type ApiClient = {
         params?: Readonly<Record<string, unknown>>,
         signal?: AbortSignal,
     ) => Promise<TResult>;
+    readonly getReservationWindow: (signal?: AbortSignal) => Promise<ReservationWindow>;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -127,17 +133,20 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     async function request(
         path: string,
         body: unknown,
-        {authenticated, signal}: {authenticated: boolean; signal?: AbortSignal},
+        {authenticated, signal, method = 'POST'}: {authenticated: boolean; signal?: AbortSignal; method?: 'GET' | 'POST'},
     ): Promise<Response> {
-        const headers: Record<string, string> = {'Content-Type': 'application/json'};
+        const headers: Record<string, string> = {};
+        if (method === 'POST') {
+            headers['Content-Type'] = 'application/json';
+        }
         if (authenticated && session !== null) {
             headers['Authorization'] = `Bearer ${session.token}`;
         }
         const init: RequestInit = {
-            method: 'POST',
+            method,
             headers,
             cache: 'no-store',
-            body: JSON.stringify(body),
+            ...(method === 'POST' ? {body: JSON.stringify(body)} : {}),
             ...(signal !== undefined ? {signal} : {}),
         };
         const response = await fetchImpl(`${baseUrl}${path}`, init);
@@ -187,6 +196,17 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         return await response.json() as TResult;
     }
 
+    async function getReservationWindow(signal?: AbortSignal): Promise<ReservationWindow> {
+        const response = await request(
+            '/jugadores/ventana',
+            undefined,
+            signal === undefined
+                ? {authenticated: true, method: 'GET'}
+                : {authenticated: true, method: 'GET', signal},
+        );
+        return await response.json() as ReservationWindow;
+    }
+
     return {
         getSession: () => session,
         getUser: () => session?.user ?? null,
@@ -196,5 +216,6 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
         login,
         logout,
         callProcedure,
+        getReservationWindow,
     };
 }

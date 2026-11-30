@@ -1,12 +1,13 @@
 import {ApiRequestError, createApiClient, type ApiClient, type AuthSession} from './api.js';
 import {renderAuthView} from './auth.js';
 import {createNavWidget, type NavWidgetOptions} from './nav.js';
-import {createTabRegistry, type TabCleanup, type TabRegistry} from './tabs.js';
+import {createTabRegistry, type FreeBlockSelection, type TabCleanup, type TabRegistry} from './tabs.js';
 import {formatUrlSearch, parseUrlState, tabHref, TABS, type PlayerUrlState} from './url-state.js';
 
 export type PlayersAppOptions = {
     readonly api?: ApiClient;
     readonly tabs?: Partial<TabRegistry>;
+    readonly onSelectFreeBlock?: (selection: FreeBlockSelection) => void;
 };
 
 export type PlayersAppController = {
@@ -144,6 +145,7 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
             urlState,
             navigate,
             createNav: createAppNav,
+            ...(options.onSelectFreeBlock !== undefined ? {onSelectFreeBlock: options.onSelectFreeBlock} : {}),
         });
         if (typeof cleanup === 'function') {
             activeCleanup = cleanup;

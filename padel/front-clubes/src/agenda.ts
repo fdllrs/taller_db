@@ -20,16 +20,21 @@ import type {ClubViewContext, ClubViewDefinition} from './views.js';
 
 export type SlotPointerContext = {
     readonly event: PointerEvent;
+    readonly club?: string;
+    readonly fecha?: string;
     readonly cancha: number;
     readonly blockIdx: number;
     readonly hora: string;
     readonly openIdx: number;
     readonly closeIdx: number;
     readonly afterHora: string | undefined;
+    readonly isInWindow?: boolean;
     readonly data: AgendaResult;
     readonly columnElements: ReadonlyMap<number, HTMLElement>;
     readonly closePopovers: () => void;
+    readonly rerender?: () => void;
     readonly reload: () => Promise<void>;
+    readonly openNewModal?: (cancha: number, blockIdx: number) => void;
 };
 
 export type ReservationSelectContext = {
@@ -56,7 +61,10 @@ export type ColumnOverlayContext = {
 export type AgendaInteractionHooks = {
     readonly onSlotPointerDown?: (ctx: SlotPointerContext) => boolean;
     readonly onSelectReservation?: (ctx: ReservationSelectContext) => boolean;
+    readonly isEditingReservation?: (reserva: AgendaReserva) => boolean;
     readonly renderColumnOverlay?: (ctx: ColumnOverlayContext) => void;
+    readonly onClose?: () => void;
+    readonly onEscape?: () => boolean;
     readonly destroy?: () => void;
 };
 
@@ -109,12 +117,15 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
             function closeOverlays(): void {
                 modal = null;
                 selectedReserva = null;
+                hooks.onClose?.();
                 renderModal();
                 renderGrid();
             }
 
             function onKeyDown(event: KeyboardEvent): void {
-                if (event.key === 'Escape' && (modal !== null || selectedReserva !== null)) {
+                if (event.key !== 'Escape') return;
+                if (hooks.onEscape?.()) return;
+                if (modal !== null || selectedReserva !== null) {
                     if (modal?.busy || selectedReserva?.busy) return;
                     closeOverlays();
                 }
@@ -135,6 +146,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                     if (signal.aborted) return;
                     agendaData = result;
                     selectedReserva = null;
+                    hooks.onClose?.();
                     renderShell();
                 } catch (error) {
                     if (signal.aborted || isAbortError(error)) return;
@@ -199,7 +211,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
 
                 const hint = document.createElement('span');
                 hint.className = 'e-hint';
-                hint.textContent = 'Clic en un Bloque libre para reservar';
+                hint.textContent = 'Clic o arrastrá en un Bloque libre para reservar';
 
                 head.append(title, fechaSpan, dayNav, hint);
                 return head;
@@ -364,6 +376,30 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                 const closeIdx = timeToBlockIndex(data.horario.cierre);
                 const totalBlocks = closeIdx - openIdx;
 
+                function openNewModal(cancha: number, blockIdx: number): void {
+                    selectedReserva = null;
+                    hooks.onClose?.();
+                    const defaultDur = 2;
+                    const canStartDefault = isInWindow && isRangeFree(
+                        data.reservas,
+                        cancha,
+                        blockIdx,
+                        blockIdx + defaultDur,
+                        {openIdx, closeIdx, afterHora},
+                    );
+                    modal = {
+                        cancha,
+                        ini: canStartDefault ? blockIdx : null,
+                        dur: defaultDur,
+                        aNombreDe: '',
+                        msg: '',
+                        busy: false,
+                    };
+                    focusInputOnRender = true;
+                    renderGrid();
+                    renderModal();
+                }
+
                 const wrap = document.createElement('div');
                 wrap.className = 'e-grid-wrap';
                 wrap.style.setProperty('--canchas', String(data.canchas.length));
@@ -410,39 +446,25 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                             if (event.pointerType === 'mouse' && event.button !== 0) return;
                             if (hooks.onSlotPointerDown?.({
                                 event,
+                                club: activeClub.club,
+                                fecha: activeFecha,
                                 cancha: c.cancha,
                                 blockIdx: idx,
                                 hora,
                                 openIdx,
                                 closeIdx,
                                 afterHora,
+                                isInWindow,
                                 data,
                                 columnElements,
                                 closePopovers: closeOverlays,
+                                rerender: renderGrid,
                                 reload: loadAgenda,
+                                openNewModal,
                             })) {
                                 return;
                             }
-                            selectedReserva = null;
-                            const defaultDur = 2;
-                            const canStartDefault = isInWindow && isRangeFree(
-                                data.reservas,
-                                c.cancha,
-                                idx,
-                                idx + defaultDur,
-                                {openIdx, closeIdx, afterHora},
-                            );
-                            modal = {
-                                cancha: c.cancha,
-                                ini: canStartDefault ? idx : null,
-                                dur: defaultDur,
-                                aNombreDe: '',
-                                msg: '',
-                                busy: false,
-                            };
-                            focusInputOnRender = true;
-                            renderGrid();
-                            renderModal();
+                            openNewModal(c.cancha, idx);
                         });
                         col.append(slot);
                     }
@@ -453,8 +475,9 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                         const rEnd = timeToBlockIndex(reserva.hora_fin);
                         const relStart = rStart - openIdx;
                         const span = rEnd - rStart;
-                        const isSelected = selectedReserva !== null
-                            && sameReservationKey(selectedReserva.reserva, reserva);
+                        const isSelected = (selectedReserva !== null
+                            && sameReservationKey(selectedReserva.reserva, reserva))
+                            || (hooks.isEditingReservation?.(reserva) ?? false);
 
                         const btn = document.createElement('button');
                         btn.type = 'button';

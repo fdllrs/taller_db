@@ -392,6 +392,12 @@ select:focus-visible {
     color: #050605;
 }
 
+.e-step button:disabled,
+.e-dur button:disabled {
+    opacity: .45;
+    cursor: default;
+}
+
 .e-app input,
 .e-modal input,
 .auth-form input {

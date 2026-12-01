@@ -31,6 +31,7 @@ import {
 } from '../front-clubes/dist/url-state.js';
 import {createViewRegistry} from '../front-clubes/dist/views.js';
 import {createAgendaView} from '../front-clubes/dist/agenda.js';
+import {createAgendaEditHooks} from '../front-clubes/dist/agenda-edit.js';
 
 function createFakeDom() {
     function makeNode(tagName) {
@@ -70,10 +71,11 @@ function createFakeDom() {
             hidden: false,
             type: '',
             id: '',
-            name: '',
             placeholder: '',
             autocomplete: '',
             focused: false,
+            get name() { return attrs.get('name') ?? ''; },
+            set name(v) { attrs.set('name', String(v)); },
             classList: {
                 add(...names) { for (const n of names) if (n) classes.add(n); syncClassAttr(); },
                 remove(...names) { for (const n of names) classes.delete(n); syncClassAttr(); },
@@ -111,12 +113,23 @@ function createFakeDom() {
             removeAttribute(name) { attrs.delete(name); },
             append(...items) {
                 for (const item of items) {
-                    children.push(typeof item === 'string' ? {tagName: '#TEXT', textContent: item, children: []} : item);
+                    const child = typeof item === 'string' ? {tagName: '#TEXT', textContent: item, children: []} : item;
+                    child.parentNode = node;
+                    children.push(child);
                 }
             },
             replaceChildren(...items) {
                 children.length = 0;
                 node.append(...items);
+            },
+            closest(selector) {
+                let cur = node;
+                const pred = matches(selector);
+                while (cur) {
+                    if (pred(cur)) return cur;
+                    cur = cur.parentNode ?? null;
+                }
+                return null;
             },
             addEventListener(type, fn) {
                 const list = listeners.get(type) ?? [];
@@ -157,11 +170,14 @@ function createFakeDom() {
     }
 
     function matches(selector) {
-        const attrMatch = /^\[([a-z-]+)(?:="([^"]*)")?\]$/.exec(selector);
+        const attrMatch = /^(?:([a-z]+))?\[([a-z-]+)(?:="([^"]*)")?\]$/.exec(selector);
         if (attrMatch) {
-            const attr = attrMatch[1];
-            const val = attrMatch[2];
-            return cur => cur.hasAttribute?.(attr) && (val === undefined || cur.getAttribute(attr) === val);
+            const tag = attrMatch[1]?.toUpperCase();
+            const attr = attrMatch[2];
+            const val = attrMatch[3];
+            return cur => (!tag || cur.tagName === tag)
+                && cur.hasAttribute?.(attr)
+                && (val === undefined || cur.getAttribute(attr) === val);
         }
         if (selector.startsWith('.')) {
             const cls = selector.slice(1);
@@ -175,8 +191,11 @@ function createFakeDom() {
         install() {
             const previousDocument = globalThis.document;
             const docListeners = new Map();
+            let pointTarget = null;
             globalThis.document = {
                 createElement(tag) { return makeNode(tag); },
+                elementFromPoint() { return pointTarget; },
+                setPointTarget(el) { pointTarget = el; },
                 addEventListener(type, fn) {
                     const list = docListeners.get(type) ?? [];
                     list.push(fn);
@@ -185,6 +204,20 @@ function createFakeDom() {
                 removeEventListener(type, fn) {
                     const list = docListeners.get(type) ?? [];
                     docListeners.set(type, list.filter(item => item !== fn));
+                },
+                dispatch(type, init = {}) {
+                    const event = {
+                        type,
+                        button: 0,
+                        pointerType: 'mouse',
+                        clientX: 0,
+                        clientY: 0,
+                        key: '',
+                        preventDefault() {},
+                        ...init,
+                    };
+                    for (const fn of [...(docListeners.get(type) ?? [])]) fn(event);
+                    return event;
                 },
             };
             return () => {
@@ -418,6 +451,195 @@ test('createAgendaView exposes extension hooks for #28 and createViewRegistry su
             ['slot', 1, '18:00'],
             ['res', 1, '19:00'],
         ]);
+
+        cleanup?.();
+    } finally {
+        restore();
+    }
+});
+
+test('createAgendaEditHooks handles drag-to-reserve popover, single-click modal fallback, and reservation click-to-edit/cancel', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const dom = createFakeDom();
+    const restore = dom.install();
+    try {
+        const procCalls = [];
+        let failNextReschedule = false;
+        const api = {
+            getSession: () => null,
+            getUser: () => ({id: 'u1', usuario: 'enc_palermo'}),
+            isAuthenticated: () => true,
+            clearSession: () => {},
+            login: async () => { throw new Error('unused'); },
+            logout: async () => {},
+            getClock: async () => ({desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'}),
+            callProcedure: async (name, params) => {
+                procCalls.push({name, params});
+                if (name === 'agenda') {
+                    return {
+                        horario: {apertura: '18:00', cierre: '22:00'},
+                        canchas: [{cancha: 1, nombre: 'Cancha 1'}],
+                        reservas: [{
+                            club: 'palermo',
+                            cancha: 1,
+                            fecha: '2026-12-01',
+                            hora_inicio: '19:30',
+                            hora_fin: '20:30',
+                            titular: 'ana',
+                            a_nombre_de: 'Ana María',
+                            partida: {anotados: 2},
+                        }],
+                    };
+                }
+                if (name === 'cambiar_horario_reserva' && failNextReschedule) {
+                    failNextReschedule = false;
+                    throw new ApiRequestError(409, 'Ese horario ya está ocupado.', 'horario_ocupado');
+                }
+                return {};
+            },
+        };
+
+        const agenda = createAgendaView(createAgendaEditHooks(api));
+        const container = dom.makeNode('div');
+        const cleanup = agenda.render(container, {
+            api,
+            user: {id: 'u1', usuario: 'enc_palermo'},
+            clubs: [{club: 'palermo', nombre: 'Pádel Palermo'}],
+            activeClub: {club: 'palermo', nombre: 'Pádel Palermo'},
+            activeFecha: '2026-12-01',
+            clock: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'},
+            urlState: parseUrlState('?vista=agenda&club=palermo&fecha=2026-12-01'),
+            navigate: () => {},
+            createNav: opts => {
+                const a = dom.makeNode('a');
+                a.href = opts.href;
+                a.dataset['navWidget'] = '';
+                a.textContent = opts.label;
+                return a;
+            },
+            reload: () => {},
+        });
+
+        await flush();
+        await flush();
+
+        // 1. Single click (pointerdown + pointerup on 18:00) opens #27 full modal.
+        const slot1800 = container.querySelector('[data-hora="18:00"]');
+        assert.ok(slot1800);
+        slot1800.dispatch('pointerdown');
+        assert.equal(slot1800.classList.contains('sel'), true);
+        globalThis.document.dispatch('pointerup');
+        assert.equal(slot1800.classList.contains('sel'), false);
+        assert.ok(container.querySelector('[data-reserva-modal]'));
+        container.querySelector('[data-modal-close]').dispatch('click');
+        assert.equal(container.querySelector('[data-reserva-modal]'), null);
+
+        // 2. Drag across 18:00 -> 18:30 -> 19:00 (3 blocks), attempt onto occupied 19:30 (ignored), release -> simple popover.
+        const slot1800Drag = container.querySelector('[data-hora="18:00"]');
+        const slot1830 = container.querySelector('[data-hora="18:30"]');
+        const slot1900 = container.querySelector('[data-hora="19:00"]');
+        const slot1930 = container.querySelector('[data-hora="19:30"]');
+        slot1800Drag.dispatch('pointerdown');
+        globalThis.document.setPointTarget(slot1900);
+        globalThis.document.dispatch('pointermove');
+        assert.equal(slot1800Drag.classList.contains('sel'), true);
+        assert.equal(slot1830.classList.contains('sel'), true);
+        assert.equal(slot1900.classList.contains('sel'), true);
+
+        globalThis.document.setPointTarget(slot1930);
+        globalThis.document.dispatch('pointermove');
+        assert.equal(slot1930.classList.contains('sel'), false);
+
+        globalThis.document.dispatch('pointerup');
+        const popCreate = container.querySelector('[data-reserva-popover]');
+        assert.ok(popCreate);
+        assert.ok(container.querySelector('[data-agenda-draft]'));
+        assert.equal(popCreate.querySelector('[data-step-value="ini"]').textContent, '18:00');
+        assert.equal(popCreate.querySelector('[data-step-value="fin"]').textContent, '19:30');
+        assert.equal(popCreate.querySelector('[data-pop-dur]').textContent, '1 h 30');
+
+        // Step Inicio +1 -> 18:30 (now 1 h), type a_nombre_de, submit -> calls reservar!
+        popCreate.querySelector('[data-step="ini:1"]').dispatch('click');
+        assert.equal(container.querySelector('[data-step-value="ini"]').textContent, '18:30');
+        assert.equal(container.querySelector('[data-pop-dur]').textContent, '1 h');
+        const nameInput = container.querySelector('input[name="a_nombre_de"]');
+        nameInput.value = 'Turno Drag';
+        nameInput.dispatch('input');
+        container.querySelector('[data-reserva-popover]').dispatch('submit');
+        await flush();
+        await flush();
+
+        assert.deepEqual(
+            procCalls.find(c => c.name === 'reservar'),
+            {
+                name: 'reservar',
+                params: {
+                    club: 'palermo',
+                    cancha: 1,
+                    fecha: '2026-12-01',
+                    hora_inicio: '18:30',
+                    bloques: 2,
+                    a_nombre_de: 'Turno Drag',
+                },
+            },
+        );
+
+        // 3. Click existing reservation (19:30-20:30) -> edit popover with Inicio/Fin steppers, Guardar & Cancelar reserva.
+        const resBtn = container.querySelector('[data-res-inicio="19:30"]');
+        assert.ok(resBtn);
+        resBtn.dispatch('click');
+        assert.equal(container.querySelector('[data-res-inicio="19:30"]').classList.contains('editing'), true);
+        assert.ok(container.querySelector('[data-agenda-draft]'));
+        assert.equal(container.querySelector('[data-step-value="ini"]').textContent, '19:30');
+        assert.equal(container.querySelector('[data-step-value="fin"]').textContent, '20:30');
+
+        // Step Inicio -1 (19:00) and Fin +1 (21:00); first simulate 409 error -> inline alert, then succeed!
+        container.querySelector('[data-step="ini:-1"]').dispatch('click');
+        container.querySelector('[data-step="fin:1"]').dispatch('click');
+        assert.equal(container.querySelector('[data-step-value="ini"]').textContent, '19:00');
+        assert.equal(container.querySelector('[data-step-value="fin"]').textContent, '21:00');
+
+        failNextReschedule = true;
+        container.querySelector('[data-reserva-popover]').dispatch('submit');
+        await flush();
+        assert.equal(container.querySelector('[data-pop-error]').textContent, 'Ese horario ya está ocupado.');
+
+        container.querySelector('[data-reserva-popover]').dispatch('submit');
+        await flush();
+        await flush();
+
+        assert.deepEqual(
+            procCalls.filter(c => c.name === 'cambiar_horario_reserva').at(-1),
+            {
+                name: 'cambiar_horario_reserva',
+                params: {
+                    club: 'palermo',
+                    cancha: 1,
+                    fecha: '2026-12-01',
+                    hora_inicio: '19:30',
+                    nuevo_inicio: '19:00',
+                    nuevo_fin: '21:00',
+                },
+            },
+        );
+
+        // 4. Re-open existing reservation and click Cancelar reserva -> calls cancelar_reserva!
+        container.querySelector('[data-res-inicio="19:30"]').dispatch('click');
+        container.querySelector('[data-pop-cancel]').dispatch('click');
+        await flush();
+        await flush();
+        assert.deepEqual(
+            procCalls.find(c => c.name === 'cancelar_reserva'),
+            {
+                name: 'cancelar_reserva',
+                params: {
+                    club: 'palermo',
+                    cancha: 1,
+                    fecha: '2026-12-01',
+                    hora_inicio: '19:30',
+                },
+            },
+        );
 
         cleanup?.();
     } finally {

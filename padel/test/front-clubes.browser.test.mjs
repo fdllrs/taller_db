@@ -103,6 +103,17 @@ test('Front de Clubes E2E: login, club selector, neon 40px agenda, reservar with
                     await send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: box.x, y: box.y, button: 'left', modifiers, clickCount: 1});
                 }
 
+                async function elementCenter(selector) {
+                    return evaluate(`
+                        const el = document.querySelector(${JSON.stringify(selector)});
+                        if (!el) throw new Error('Missing element: ' + ${JSON.stringify(selector)});
+                        el.scrollIntoView({block: 'center', inline: 'center'});
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0) throw new Error('Hidden element: ' + ${JSON.stringify(selector)});
+                        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+                    `);
+                }
+
                 await send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
                 await send('Page.navigate', {url: `${origin}/clubes?vista=agenda&club=palermo&fecha=${clock.proximo_habil}`});
                 await until(() => evaluate("return !!document.querySelector('[data-auth-form=\"login\"]')"), 'login form');
@@ -291,23 +302,101 @@ test('Front de Clubes E2E: login, club selector, neon 40px agenda, reservar with
                 assert.match(newResMeta.text, /Martín Sosa/);
                 assert.match(newResMeta.text, /20:00–21:30/);
 
-                // 7. Click ana's reservation (19:00 Cancha 1 with Partida 2/4) -> popover opens -> red Cancelar reserva deletes it.
+                // 6b. Drag across free blocks on Cancha 1 (15:00 -> 16:00) -> live .sel highlight -> simple popover -> step Fin − -> Reservar.
+                const startBox = await elementCenter('[data-cancha="1"][data-hora="15:00"]');
+                await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: startBox.x, y: startBox.y});
+                await send('Input.dispatchMouseEvent', {type: 'mousePressed', x: startBox.x, y: startBox.y, button: 'left', clickCount: 1});
+                const endBox = await elementCenter('[data-cancha="1"][data-hora="16:00"]');
+                await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: endBox.x, y: endBox.y, buttons: 1});
+
+                const dragSel = await evaluate(`
+                    return {
+                        s1500: document.querySelector('[data-cancha="1"][data-hora="15:00"]').classList.contains('sel'),
+                        s1530: document.querySelector('[data-cancha="1"][data-hora="15:30"]').classList.contains('sel'),
+                        s1600: document.querySelector('[data-cancha="1"][data-hora="16:00"]').classList.contains('sel'),
+                    };
+                `);
+                assert.deepEqual(dragSel, {s1500: true, s1530: true, s1600: true});
+
+                await send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: endBox.x, y: endBox.y, button: 'left', clickCount: 1});
+                await until(() => evaluate("return !!document.querySelector('[data-reserva-popover]') && !document.querySelector('[data-reserva-modal]')"), 'drag create popover');
+
+                const dragPopMeta = await evaluate(`
+                    return {
+                        ini: document.querySelector('[data-step-value="ini"]').textContent,
+                        fin: document.querySelector('[data-step-value="fin"]').textContent,
+                        dur: document.querySelector('[data-pop-dur]').textContent,
+                        hasDraft: !!document.querySelector('[data-agenda-draft]'),
+                    };
+                `);
+                assert.deepEqual(dragPopMeta, {ini: '15:00', fin: '16:30', dur: '1 h 30', hasDraft: true});
+
+                await pointerClick('[data-step="fin:-1"]');
+                await until(() => evaluate("return document.querySelector('[data-step-value=\"fin\"]')?.textContent === '16:00'"), 'fin stepped to 16:00');
+                await evaluate(`
+                    const input = document.querySelector('[data-reserva-popover] input[name="a_nombre_de"]');
+                    input.value = 'Drag Doble';
+                    input.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                await pointerClick('[data-pop-submit]');
+                await until(() => evaluate("return !document.querySelector('[data-reserva-popover]') && !!document.querySelector('[data-res-cancha=\"1\"][data-res-inicio=\"15:00\"]')"), 'drag reservation created');
+                const dragResMeta = await evaluate(`
+                    const el = document.querySelector('[data-res-cancha="1"][data-res-inicio="15:00"]');
+                    return {height: el.getBoundingClientRect().height, text: el.textContent};
+                `);
+                assert.equal(dragResMeta.height, 76); // 2 * 40 - 4
+                assert.match(dragResMeta.text, /Drag Doble/);
+                assert.match(dragResMeta.text, /15:00–16:00/);
+
+                // 7. Click ana's reservation (19:00 Cancha 1 with Partida 2/4) -> edit popover -> step Inicio +1 & Fin +1 -> Guardar (cambiar_horario_reserva) -> then Cancelar reserva.
                 await pointerClick('[data-res-cancha="1"][data-res-inicio="19:00"]');
                 await until(() => evaluate("return !!document.querySelector('[data-reserva-popover]')"), 'reserva popover');
                 const popMeta = await evaluate(`
                     const pop = document.querySelector('[data-reserva-popover]');
                     const cancelBtn = document.querySelector('[data-pop-cancel]');
+                    const resEl = document.querySelector('[data-res-cancha="1"][data-res-inicio="19:00"]');
                     return {
                         text: pop.textContent,
                         cancelColor: getComputedStyle(cancelBtn).color,
+                        ini: document.querySelector('[data-step-value="ini"]').textContent,
+                        fin: document.querySelector('[data-step-value="fin"]').textContent,
+                        editingClass: resEl.classList.contains('editing'),
+                        hasDraft: !!document.querySelector('[data-agenda-draft]'),
+                        hasSave: !!document.querySelector('[data-pop-save]'),
                     };
                 `);
                 assert.match(popMeta.text, /ana/);
                 assert.match(popMeta.text, /Partida: 2\/4 anotados/);
                 assert.equal(popMeta.cancelColor, 'rgb(255, 59, 92)');
+                assert.equal(popMeta.ini, '19:00');
+                assert.equal(popMeta.fin, '20:30');
+                assert.equal(popMeta.editingClass, true);
+                assert.equal(popMeta.hasDraft, true);
+                assert.equal(popMeta.hasSave, true);
 
+                await pointerClick('[data-step="ini:1"]');
+                await pointerClick('[data-step="fin:1"]');
+                await until(() => evaluate("return document.querySelector('[data-step-value=\"ini\"]')?.textContent === '19:30' && document.querySelector('[data-step-value=\"fin\"]')?.textContent === '21:00'"), 'stepped to 19:30-21:00');
+                await pointerClick('[data-pop-save]');
+                await until(() => evaluate("return !document.querySelector('[data-reserva-popover]') && !document.querySelector('[data-res-cancha=\"1\"][data-res-inicio=\"19:00\"]') && !!document.querySelector('[data-res-cancha=\"1\"][data-res-inicio=\"19:30\"]')"), 'reservation rescheduled to 19:30');
+
+                const movedMeta = await evaluate(`
+                    const el = document.querySelector('[data-res-cancha="1"][data-res-inicio="19:30"]');
+                    return {
+                        height: el.getBoundingClientRect().height,
+                        text: el.textContent,
+                        partida: el.querySelector('[data-res-partida]')?.textContent ?? null,
+                    };
+                `);
+                assert.equal(movedMeta.height, 116); // 3 * 40 - 4
+                assert.match(movedMeta.text, /ana/);
+                assert.match(movedMeta.text, /19:30–21:00/);
+                assert.equal(movedMeta.partida, '2/4');
+
+                await pointerClick('[data-res-cancha="1"][data-res-inicio="19:30"]');
+                await until(() => evaluate("return !!document.querySelector('[data-reserva-popover]')"), 'moved reserva popover');
                 await pointerClick('[data-pop-cancel]');
-                await until(() => evaluate("return !document.querySelector('[data-res-cancha=\"1\"][data-res-inicio=\"19:00\"]')"), 'ana reservation canceled');
+                await until(() => evaluate("return !document.querySelector('[data-res-cancha=\"1\"][data-res-inicio=\"19:30\"]')"), 'ana reservation canceled');
 
                 // 8. Check closed day (navigate to proximo_domingo via URL/history) + mobile viewport (390px).
                 await send('Emulation.setDeviceMetricsOverride', {width: 390, height: 844, deviceScaleFactor: 1, mobile: true});

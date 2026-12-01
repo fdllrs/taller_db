@@ -3,6 +3,7 @@ import type {Pool} from 'pg';
 import type {Authentication} from 'ssot2026';
 import {registerProcedures, type AnyProcedureDefinition} from './framework.js';
 import {agendaProcedure} from './agenda.js';
+import {cambiarHorarioReservaProcedure} from './cambiar-horario-reserva.js';
 import {cancelarReservaProcedure} from './cancelar-reserva.js';
 import {listarClubesProcedure} from './listar-clubes.js';
 import {listarLocalidadesProcedure} from './listar-localidades.js';
@@ -23,6 +24,7 @@ export {
 export {
     blockIndexToTime,
     defineProcedure,
+    isPgUniqueViolation,
     parseProcedureParams,
     procedureError,
     readArgentinaClock,
@@ -36,6 +38,10 @@ export {
     type ProcedureParams,
     type ProcedureParamsDef,
 } from './framework.js';
+export {
+    cambiarHorarioReservaParams,
+    cambiarHorarioReservaProcedure,
+} from './cambiar-horario-reserva.js';
 export {
     cancelarReservaParams,
     cancelarReservaProcedure,
@@ -88,6 +94,7 @@ export const padelProcedures: readonly AnyProcedureDefinition[] = [
     misReservasProcedure as AnyProcedureDefinition,
     misClubesProcedure as AnyProcedureDefinition,
     agendaProcedure as AnyProcedureDefinition,
+    cambiarHorarioReservaProcedure as AnyProcedureDefinition,
 ];
 
 export function registerProcedureApi(app: Express, pool: Pool, auth: Authentication): void {

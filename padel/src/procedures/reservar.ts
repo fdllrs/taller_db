@@ -3,6 +3,7 @@ import {padelContext} from '../system.js';
 import {
     blockIndexToTime,
     defineProcedure,
+    isPgUniqueViolation,
     procedureError,
     timeToBlockIndex,
     withTransaction,
@@ -23,10 +24,6 @@ export const reservarParams = defineRecord(padelContext, {
     bloques: {type: 'posInteger', nullable: false},
     a_nombre_de: {type: 'text', nullable: true},
 });
-
-function isPgUniqueViolation(error: unknown): boolean {
-    return error instanceof Error && 'code' in error && String(error.code) === '23505';
-}
 
 export const reservarProcedure = defineProcedure({
     name: 'reservar',

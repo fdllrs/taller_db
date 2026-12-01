@@ -1,3 +1,4 @@
+import {createAgendaEditHooks} from './agenda-edit.js';
 import {createAgendaView, type AgendaInteractionHooks} from './agenda.js';
 import {ApiRequestError, createApiClient, type ApiClient, type ArgentinaClock, type AuthSession} from './api.js';
 import {renderAuthView} from './auth.js';
@@ -23,12 +24,6 @@ export type ClubesAppController = {
 };
 
 export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {}): ClubesAppController {
-    const agendaView = createAgendaView(options.agendaHooks);
-    const configView = createConfigView();
-    const registry = createViewRegistry([agendaView, configView], options.views);
-    const allowedVistas = registry.list.map(v => v.id);
-
-    let urlState: ClubUrlState = parseUrlState(window.location.search, allowedVistas);
     let draftUsername = '';
     let activeCleanup: ViewCleanup | null = null;
     let cachedClubs: readonly ClubEncargado[] | null = null;
@@ -42,6 +37,12 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
             render();
         },
     });
+
+    const agendaView = createAgendaView(options.agendaHooks ?? createAgendaEditHooks(api));
+    const configView = createConfigView();
+    const registry = createViewRegistry([agendaView, configView], options.views);
+    const allowedVistas = registry.list.map(v => v.id);
+    let urlState: ClubUrlState = parseUrlState(window.location.search, allowedVistas);
 
     function runCleanup(): void {
         if (loadController !== null) {

@@ -80,6 +80,10 @@ export function procedureError(
     return new ApiFailure(status, message, {problems, codigo});
 }
 
+export function isPgUniqueViolation(error: unknown): boolean {
+    return error instanceof Error && 'code' in error && String(error.code) === '23505';
+}
+
 function shapeProblems(
     body: unknown,
     required: readonly string[],

@@ -5,6 +5,7 @@ import {registerProcedures, type AnyProcedureDefinition} from './framework.js';
 import {abrirPartidaProcedure} from './abrir-partida.js';
 import {agendaProcedure} from './agenda.js';
 import {buscarHorariosProcedure} from './buscar-horarios.js';
+import {cambiarHorarioReservaProcedure} from './cambiar-horario-reserva.js';
 import {cancelarReservaProcedure} from './cancelar-reserva.js';
 import {guardarCanchaProcedure} from './guardar-cancha.js';
 import {guardarHorarioProcedure} from './guardar-horario.js';
@@ -32,6 +33,7 @@ export {
     assertClubEncargado,
     blockIndexToTime,
     defineProcedure,
+    isPgUniqueViolation,
     parseProcedureParams,
     procedureError,
     readArgentinaClock,
@@ -55,6 +57,10 @@ export {
     type HorarioDisponible,
     type OpcionHorario,
 } from './buscar-horarios.js';
+export {
+    cambiarHorarioReservaParams,
+    cambiarHorarioReservaProcedure,
+} from './cambiar-horario-reserva.js';
 export {
     cancelarReservaParams,
     cancelarReservaProcedure,
@@ -141,6 +147,7 @@ export const padelProcedures: readonly AnyProcedureDefinition[] = [
     agendaProcedure as AnyProcedureDefinition,
     guardarCanchaProcedure as AnyProcedureDefinition,
     guardarHorarioProcedure as AnyProcedureDefinition,
+    cambiarHorarioReservaProcedure as AnyProcedureDefinition,
 ];
 
 export function registerProcedureApi(app: Express, pool: Pool, auth: Authentication): void {

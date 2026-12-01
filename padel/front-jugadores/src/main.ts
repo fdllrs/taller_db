@@ -156,12 +156,30 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
         const overlayHost = document.createElement('div');
         overlayHost.dataset['overlayHost'] = '';
 
+        const handleOpenPartida = options.onOpenPartida ?? (async (reserva: ReservationKeyHook) => {
+            await api.callProcedure('abrir_partida', {
+                club: reserva.club,
+                cancha: reserva.cancha,
+                fecha: reserva.fecha,
+                hora_inicio: reserva.hora_inicio,
+            });
+        });
+
+        const handleLeavePartida = options.onLeavePartida ?? (async (partida: ReservationKeyHook) => {
+            await api.callProcedure('salir', {
+                club: partida.club,
+                cancha: partida.cancha,
+                fecha: partida.fecha,
+                hora_inicio: partida.hora_inicio,
+            });
+        });
+
         const handleSelectFreeBlock = options.onSelectFreeBlock ?? ((selection: FreeBlockSelection) => {
             activeSheet?.close();
             activeSheet = openBookingSheet(overlayHost, {
                 api,
                 request: selection,
-                ...(options.onOpenPartida !== undefined ? {onOpenPartida: options.onOpenPartida} : {}),
+                onOpenPartida: handleOpenPartida,
                 onClose: result => {
                     activeSheet = null;
                     if (result.reserved) {
@@ -179,8 +197,8 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
             navigate,
             createNav: createAppNav,
             onSelectFreeBlock: handleSelectFreeBlock,
-            ...(options.onOpenPartida !== undefined ? {onOpenPartida: options.onOpenPartida} : {}),
-            ...(options.onLeavePartida !== undefined ? {onLeavePartida: options.onLeavePartida} : {}),
+            onOpenPartida: handleOpenPartida,
+            onLeavePartida: handleLeavePartida,
         });
         if (typeof cleanup === 'function') {
             activeCleanup = cleanup;

@@ -197,14 +197,7 @@ export function createApiClient(options: ApiClientOptions = {}): ApiClient {
     }
 
     async function getReservationWindow(signal?: AbortSignal): Promise<ReservationWindow> {
-        const response = await request(
-            '/jugadores/ventana',
-            undefined,
-            signal === undefined
-                ? {authenticated: true, method: 'GET'}
-                : {authenticated: true, method: 'GET', signal},
-        );
-        return await response.json() as ReservationWindow;
+        return callProcedure<ReservationWindow>('ventana_de_reserva', {}, signal);
     }
 
     return {

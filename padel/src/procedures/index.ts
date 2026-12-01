@@ -2,14 +2,20 @@ import type {Express} from 'express';
 import type {Pool} from 'pg';
 import type {Authentication} from 'ssot2026';
 import {registerProcedures, type AnyProcedureDefinition} from './framework.js';
+import {abrirPartidaProcedure} from './abrir-partida.js';
 import {agendaProcedure} from './agenda.js';
+import {buscarHorariosProcedure} from './buscar-horarios.js';
 import {cambiarHorarioReservaProcedure} from './cambiar-horario-reserva.js';
 import {cancelarReservaProcedure} from './cancelar-reserva.js';
 import {listarClubesProcedure} from './listar-clubes.js';
 import {listarLocalidadesProcedure} from './listar-localidades.js';
+import {listarPartidasAbiertasProcedure} from './listar-partidas-abiertas.js';
 import {misClubesProcedure} from './mis-clubes.js';
 import {misReservasProcedure} from './mis-reservas.js';
 import {reservarProcedure} from './reservar.js';
+import {salirProcedure} from './salir.js';
+import {unirseProcedure} from './unirse.js';
+import {ventanaDeReservaProcedure} from './ventana-de-reserva.js';
 import {verClubProcedure} from './ver-club.js';
 
 export {
@@ -39,6 +45,16 @@ export {
     type ProcedureParamsDef,
 } from './framework.js';
 export {
+    abrirPartidaParams,
+    abrirPartidaProcedure,
+} from './abrir-partida.js';
+export {
+    buscarHorariosParams,
+    buscarHorariosProcedure,
+    type HorarioDisponible,
+    type OpcionHorario,
+} from './buscar-horarios.js';
+export {
     cambiarHorarioReservaParams,
     cambiarHorarioReservaProcedure,
 } from './cambiar-horario-reserva.js';
@@ -59,6 +75,11 @@ export {
     type LocalidadConClubes,
 } from './listar-localidades.js';
 export {
+    listarPartidasAbiertasParams,
+    listarPartidasAbiertasProcedure,
+    type PartidaAbierta,
+} from './listar-partidas-abiertas.js';
+export {
     misClubesParams,
     misClubesProcedure,
     type ClubEncargado,
@@ -77,6 +98,19 @@ export {
     type ReservaClave,
 } from './reservar.js';
 export {
+    salirParams,
+    salirProcedure,
+} from './salir.js';
+export {
+    unirseParams,
+    unirseProcedure,
+} from './unirse.js';
+export {
+    ventanaDeReservaParams,
+    ventanaDeReservaProcedure,
+    type VentanaDeReserva,
+} from './ventana-de-reserva.js';
+export {
     verClubParams,
     verClubProcedure,
     type BloqueEstado,
@@ -87,11 +121,17 @@ export {
 
 export const padelProcedures: readonly AnyProcedureDefinition[] = [
     listarLocalidadesProcedure as AnyProcedureDefinition,
+    ventanaDeReservaProcedure as AnyProcedureDefinition,
+    buscarHorariosProcedure as AnyProcedureDefinition,
     listarClubesProcedure as AnyProcedureDefinition,
     verClubProcedure as AnyProcedureDefinition,
     reservarProcedure as AnyProcedureDefinition,
     cancelarReservaProcedure as AnyProcedureDefinition,
     misReservasProcedure as AnyProcedureDefinition,
+    abrirPartidaProcedure as AnyProcedureDefinition,
+    listarPartidasAbiertasProcedure as AnyProcedureDefinition,
+    unirseProcedure as AnyProcedureDefinition,
+    salirProcedure as AnyProcedureDefinition,
     misClubesProcedure as AnyProcedureDefinition,
     agendaProcedure as AnyProcedureDefinition,
     cambiarHorarioReservaProcedure as AnyProcedureDefinition,

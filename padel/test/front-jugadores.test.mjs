@@ -32,6 +32,7 @@ import {
 import {createClubesTab} from '../front-jugadores/dist/clubes.js';
 import {openBookingSheet} from '../front-jugadores/dist/booking-sheet.js';
 import {createMisReservasTab} from '../front-jugadores/dist/mis-reservas.js';
+import {createSearchFlowState, mountSearchFlow} from '../front-jugadores/dist/search-flow.js';
 import {parseUrlState as parseState} from '../front-jugadores/dist/url-state.js';
 
 function withFakeDom(run) {
@@ -364,11 +365,12 @@ test('api client keeps session strictly in memory, passes verbatim backend error
     assert.equal(loginSession.token, 'tok-login');
     assert.equal(api.isAuthenticated(), true);
 
-    // 7b. getReservationWindow sends GET with Bearer token.
+    // 7b. getReservationWindow calls POST /api/procedimientos/ventana_de_reserva with Bearer token.
     const win = await api.getReservationWindow();
     assert.deepEqual(win, {desde: '2026-11-29', hasta: '2026-12-13'});
-    assert.equal(calls.at(-1).url, '/jugadores/ventana');
-    assert.equal(calls.at(-1).init.method, 'GET');
+    assert.equal(calls.at(-1).url, '/api/procedimientos/ventana_de_reserva');
+    assert.equal(calls.at(-1).init.method, 'POST');
+    assert.equal(calls.at(-1).init.body, '{}');
     assert.equal(calls.at(-1).init.headers.Authorization, 'Bearer tok-login');
 
     // 8. 401 on protected endpoint clears session and notifies onSessionExpired.
@@ -1084,6 +1086,187 @@ test('createMisReservasTab renders propias and unidas, handles 2-step cancel con
         assert.ok(calls.some(([name, p]) => name === 'cancelar_reserva' && p.club === 'hollywood' && p.cancha === 2));
         assert.equal(container.findAll(n => n.dataset?.reservaPropia !== undefined).length, 1);
         cleanup?.();
+    } finally {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    }
+});
+
+test('mountSearchFlow renders CTA summary, 3-step search calendar/franja/duration, single-option skip, and clears hour on earlier step change', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const previousDocument = globalThis.document;
+    const {makeNode, doc} = createRichFakeDom();
+    globalThis.document = doc;
+    try {
+        const container = makeNode('div');
+        const calls = [];
+        const selections = [];
+        const mockApi = {
+            getSession: () => ({token: 't', expiresIn: 3600, user: {id: 'u1', usuario: 'ana'}}),
+            getUser: () => ({id: 'u1', usuario: 'ana'}),
+            isAuthenticated: () => true,
+            clearSession: () => {},
+            register: async () => { throw new Error('unused'); },
+            login: async () => { throw new Error('unused'); },
+            logout: async () => {},
+            getReservationWindow: async () => ({desde: '2026-11-30', hasta: '2026-12-14'}),
+            async callProcedure(name, params) {
+                calls.push([name, params]);
+                if (name === 'listar_localidades') {
+                    return [
+                        {provincia: 'caba', nombre_provincia: 'CABA', localidad: 'palermo', nombre: 'Palermo'},
+                        {provincia: 'pba', nombre_provincia: 'PBA', localidad: 'vicente_lopez', nombre: 'Vicente López'},
+                    ];
+                }
+                if (name === 'buscar_horarios') {
+                    if (params.hora_desde === '18:00') {
+                        return [];
+                    }
+                    return [
+                        {
+                            hora: '14:00',
+                            opciones: [
+                                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 1, nombre_cancha: 'Cancha 1'},
+                            ],
+                        },
+                        {
+                            hora: '15:00',
+                            opciones: [
+                                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 1, nombre_cancha: 'Cancha 1'},
+                                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 2, nombre_cancha: 'Cancha 2'},
+                                {club: 'hollywood', nombre_club: 'Hollywood Pádel', cancha: 1, nombre_cancha: 'Cancha Central'},
+                            ],
+                        },
+                    ];
+                }
+                throw new Error(`Unexpected procedure ${name}`);
+            },
+        };
+
+        const state = createSearchFlowState();
+        const controller = mountSearchFlow(container, {
+            api: mockApi,
+            state,
+            onSelectFreeBlock: sel => selections.push(sel),
+        });
+
+        const cta = container.findAll(n => n.dataset?.searchCta !== undefined)[0];
+        assert.ok(cta);
+        assert.match(cta.textAll(), /Reservar una Cancha/);
+        assert.match(cta.textAll(), /Elegí dónde y cuándo/);
+
+        // Open Step 1.
+        cta.dispatch('click');
+        await flush();
+        await flush();
+
+        const modal1 = container.findAll(n => n.dataset?.searchModal !== undefined)[0];
+        assert.equal(modal1.dataset.searchModal, '1');
+        const enabledDays = container.findAll(n => n.dataset?.searchDay !== undefined);
+        const disabledDays = container.findAll(n => n.dataset?.searchDayOff !== undefined);
+        assert.equal(enabledDays.length, 15);
+        assert.equal(enabledDays[0].dataset.searchDay, '2026-11-30');
+        assert.equal(enabledDays.at(-1).dataset.searchDay, '2026-12-14');
+        assert.ok(enabledDays[0].textAll().includes('HOY'));
+        assert.ok(disabledDays.every(d => d.disabled === true));
+
+        // Select a day -> advances to Step 2 and runs buscar_horarios.
+        enabledDays[1].dispatch('click');
+        await flush();
+        await flush();
+
+        assert.equal(container.findAll(n => n.dataset?.searchModal !== undefined)[0].dataset.searchModal, '2');
+        assert.match(cta.textAll(), /Palermo · Mar 1 dic · Cualquier hora · 1 h/);
+
+        // Filter to Noche (18:00..24:00) -> empty state with Cambiar de día button.
+        container.findAll(n => n.dataset?.searchFranja === 'noche')[0].dispatch('click');
+        await flush();
+        await flush();
+        const nightCall = calls.filter(([n]) => n === 'buscar_horarios').at(-1)[1];
+        assert.equal(nightCall.hora_desde, '18:00');
+        assert.equal(nightCall.hora_hasta, '24:00');
+        assert.equal(container.findAll(n => n.dataset?.searchEmpty !== undefined).length, 1);
+        assert.equal(container.findAll(n => n.dataset?.searchChangeDay !== undefined).length, 1);
+
+        // Switch to Tarde (12:00..18:00) + 1 h 30 (bloques: 3).
+        container.findAll(n => n.dataset?.searchFranja === 'tarde')[0].dispatch('click');
+        await flush();
+        container.findAll(n => n.dataset?.searchDuracion === '3')[0].dispatch('click');
+        await flush();
+        await flush();
+        const tardeCall = calls.filter(([n]) => n === 'buscar_horarios').at(-1)[1];
+        assert.equal(tardeCall.hora_desde, '12:00');
+        assert.equal(tardeCall.hora_hasta, '18:00');
+        assert.equal(tardeCall.bloques, 3);
+        assert.match(cta.textAll(), /Palermo · Mar 1 dic · Tarde · 1 h 30/);
+
+        // Single-option start time (14:00) skips Step 3 straight to onSelectFreeBlock!
+        container.findAll(n => n.dataset?.searchHora === '14:00')[0].dispatch('click');
+        assert.equal(selections.length, 1);
+        assert.deepEqual(selections[0], {
+            club: 'palermo',
+            nombreClub: 'Pádel Palermo',
+            cancha: 1,
+            nombreCancha: 'Cancha 1',
+            fecha: '2026-12-01',
+            horaInicio: '14:00',
+            bloques: 3,
+        });
+        assert.equal(container.findAll(n => n.dataset?.searchModal !== undefined)[0].dataset.searchModal, '2');
+
+        // Multi-option start time (15:00) advances to Step 3.
+        container.findAll(n => n.dataset?.searchHora === '15:00')[0].dispatch('click');
+        assert.equal(container.findAll(n => n.dataset?.searchModal !== undefined)[0].dataset.searchModal, '3');
+        assert.equal(state.hora, '15:00');
+
+        // Clicking "Me da igual" picks first option and passes freeCanchas for that club.
+        container.findAll(n => n.dataset?.searchIgual !== undefined)[0].dispatch('click');
+        assert.equal(selections.length, 2);
+        assert.equal(selections[1].club, 'palermo');
+        assert.equal(selections[1].cancha, 1);
+        assert.deepEqual(selections[1].freeCanchas, [
+            {cancha: 1, nombre: 'Cancha 1'},
+            {cancha: 2, nombre: 'Cancha 2'},
+        ]);
+
+        // Go back to Step 2 and change duration -> clears chosen hour!
+        container.findAll(n => n.dataset?.searchBack !== undefined)[0].dispatch('click');
+        assert.equal(container.findAll(n => n.dataset?.searchModal !== undefined)[0].dataset.searchModal, '2');
+        container.findAll(n => n.dataset?.searchDuracion === '4')[0].dispatch('click');
+        await flush();
+        await flush();
+        assert.equal(state.hora, '');
+        assert.equal(container.findAll(n => n.classList?.contains('on') && n.dataset?.searchHora !== undefined).length, 0);
+
+        // Pick 15:00 again -> Step 3 -> pick specific court option -> back to Step 2 -> Cambiar de día -> Step 1 -> change locality clears hora.
+        container.findAll(n => n.dataset?.searchHora === '15:00')[0].dispatch('click');
+        assert.equal(container.findAll(n => n.dataset?.searchModal !== undefined)[0].dataset.searchModal, '3');
+        container.findAll(n => n.dataset?.searchOption === 'hollywood:1')[0].dispatch('click');
+        assert.equal(selections.length, 3);
+        assert.equal(selections[2].club, 'hollywood');
+        assert.equal(selections[2].cancha, 1);
+
+        // Go back to Step 2, trigger empty state via Noche, click Cambiar de día -> Step 1, change locality -> clears hora!
+        container.findAll(n => n.dataset?.searchBack !== undefined)[0].dispatch('click');
+        await flush();
+        container.findAll(n => n.dataset?.searchFranja === 'noche')[0].dispatch('click');
+        await flush();
+        await flush();
+        container.findAll(n => n.dataset?.searchChangeDay !== undefined)[0].dispatch('click');
+        assert.equal(container.findAll(n => n.dataset?.searchModal !== undefined)[0].dataset.searchModal, '1');
+
+        state.hora = '15:00';
+        const locSelect = container.findAll(n => n.dataset?.searchLocalidad !== undefined)[0];
+        locSelect.value = 'pba\u0000vicente_lopez';
+        locSelect.dispatch('change');
+        assert.equal(state.hora, '');
+        assert.equal(state.localidad.localidad, 'vicente_lopez');
+
+        // Escape closes search modal cleanly.
+        doc.dispatch('keydown', {key: 'Escape'});
+        assert.equal(container.findAll(n => n.dataset?.searchModal !== undefined).length, 0);
+
+        controller.destroy();
     } finally {
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;

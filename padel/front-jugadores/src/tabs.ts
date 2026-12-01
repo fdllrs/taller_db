@@ -3,6 +3,7 @@ import type {BookingSheetCourtOption} from './booking-sheet.js';
 import {createClubesTab} from './clubes.js';
 import {createMisReservasTab} from './mis-reservas.js';
 import type {NavWidgetOptions} from './nav.js';
+import {createSearchFlowState, mountSearchFlow} from './search-flow.js';
 import type {PlayerUrlState, TabId} from './url-state.js';
 
 export type ReservationKeyHook = {
@@ -60,14 +61,35 @@ function renderEmptyShell(container: HTMLElement, tabId: TabId, headingText: str
     container.append(heading, card);
 }
 
-export const defaultTabs: TabRegistry = {
-    partidas: {
+export function createPartidasTab(): TabDefinition {
+    const searchState = createSearchFlowState();
+    return {
         id: 'partidas',
         label: 'Partidas',
-        render: container => {
+        render: (container, context) => {
+            const searchSlot = document.createElement('div');
+            searchSlot.dataset['searchSlot'] = '';
+            container.append(searchSlot);
+
+            const search = mountSearchFlow(searchSlot, {
+                api: context.api,
+                state: searchState,
+                ...(context.onSelectFreeBlock !== undefined
+                    ? {onSelectFreeBlock: context.onSelectFreeBlock}
+                    : {}),
+            });
+
             renderEmptyShell(container, 'partidas', 'Partidas', 'Todavía no hay Partidas abiertas para mostrar.');
+
+            return () => {
+                search.destroy();
+            };
         },
-    },
+    };
+}
+
+export const defaultTabs: TabRegistry = {
+    partidas: createPartidasTab(),
     clubes: createClubesTab(),
     'mis-reservas': createMisReservasTab(),
 };

@@ -515,12 +515,374 @@ select:focus-visible {
     margin: 8px 0 16px;
 }
 
+.vacio {
+    padding: 20px 0;
+    text-align: center;
+}
+
+/* Botón CTA de búsqueda (Reservar una Cancha) */
+.cta {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    width: 100%;
+    min-height: 76px;
+    margin-bottom: 20px;
+    padding: 14px 18px;
+    border-radius: 18px;
+    border: 1.5px solid var(--neon);
+    background: var(--neon-dim);
+    color: var(--neon);
+    text-align: left;
+    cursor: pointer;
+    box-shadow: 0 0 22px rgba(57, 255, 20, .18);
+}
+
+.cta svg {
+    flex: none;
+}
+
+.cta span {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+}
+
+.cta b {
+    font-size: 20px;
+    letter-spacing: -.01em;
+    color: var(--txt);
+}
+
+.cta small {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.cta .arrow {
+    flex: none;
+}
+
+/* Búsqueda en 3 pasos */
+.busqueda {
+    position: fixed;
+    z-index: 41;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--bg);
+}
+
+.phead {
+    flex: none;
+    display: block;
+    padding: 20px 16px 12px;
+    border-bottom: 0;
+}
+
+.nav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 14px;
+}
+
+.x {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+    border: 1px solid var(--line2);
+    background: var(--panel);
+    color: var(--txt);
+    cursor: pointer;
+    font-size: 22px;
+    line-height: 1;
+}
+
+.nav .x:last-child {
+    margin-left: auto;
+}
+
+.prog {
+    display: flex;
+    gap: 6px;
+    margin-bottom: 18px;
+}
+
+.prog i {
+    flex: 1;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line2);
+}
+
+.prog i.on {
+    background: var(--neon);
+}
+
+.phead h2 {
+    margin: 0 0 4px;
+    font-size: 30px;
+    line-height: 1.1;
+}
+
+.resumen {
+    margin: 0;
+    min-height: 22px;
+    font-size: 14px;
+}
+
+.pbody {
+    flex: 1;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 8px 16px calc(32px + env(safe-area-inset-bottom));
+}
+
+.pstep h4 {
+    margin-top: 24px;
+}
+
+.pstep > h4:first-child {
+    margin-top: 18px;
+}
+
+.sf {
+    animation: deF .24s ease-out;
+}
+
+.sb {
+    animation: deB .24s ease-out;
+}
+
+@keyframes deF {
+    from {
+        transform: translateX(36px);
+        opacity: 0;
+    }
+}
+
+@keyframes deB {
+    from {
+        transform: translateX(-36px);
+        opacity: 0;
+    }
+}
+
+.mes {
+    margin: 8px 0 12px;
+    font-size: 20px;
+}
+
+.mes:not(:first-child) {
+    margin-top: 28px;
+}
+
+.cal7 {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 6px;
+}
+
+.cal7 b {
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+    padding-bottom: 4px;
+}
+
+.d {
+    position: relative;
+    min-height: 46px;
+    display: grid;
+    place-items: center;
+    border-radius: 12px;
+    border: 1px solid var(--line2);
+    background: var(--panel);
+    color: var(--txt);
+    font-weight: 800;
+    font-size: 17px;
+    cursor: pointer;
+    padding: 0;
+}
+
+.d.off {
+    border-color: transparent;
+    background: none;
+    color: #3a423b;
+    font-weight: 500;
+    cursor: default;
+}
+
+.d.on {
+    background: var(--neon);
+    border-color: var(--neon);
+    color: #050605;
+}
+
+.d em {
+    position: absolute;
+    bottom: 3px;
+    left: 0;
+    right: 0;
+    text-align: center;
+    font-style: normal;
+    font-size: 8px;
+    letter-spacing: .08em;
+    color: var(--neon);
+}
+
+.d.on em {
+    color: #050605;
+}
+
+.fgrid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+}
+
+.fcard {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    min-height: 96px;
+    padding: 14px;
+    text-align: left;
+    border-radius: 14px;
+    border: 1px solid var(--line2);
+    background: var(--panel);
+    color: var(--txt);
+    cursor: pointer;
+}
+
+.fcard svg {
+    color: var(--muted);
+    margin-bottom: 6px;
+}
+
+.fcard b {
+    font-size: 18px;
+}
+
+.fcard small {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.fcard.on {
+    border-color: var(--neon);
+}
+
+.fcard.on svg {
+    color: var(--neon);
+}
+
+.times.g {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    margin-top: 0;
+}
+
+.times.g .slot {
+    min-width: 0;
+    padding: 4px 2px;
+    min-height: 58px;
+}
+
+.slot small {
+    display: block;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.slot.on small {
+    color: #050605;
+}
+
+.igual {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 2px;
+    padding: 12px 18px;
+    margin: 0 0 6px;
+    text-align: left;
+}
+
+.igual b {
+    font-size: 19px;
+}
+
+.igual small {
+    font-size: 14px;
+    font-weight: 500;
+    opacity: .75;
+}
+
+.opt {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    min-height: 64px;
+    margin: 0 0 10px;
+    padding: 12px 16px;
+    text-align: left;
+    border-radius: 14px;
+    border: 1px solid var(--line2);
+    background: var(--panel);
+    color: var(--txt);
+    cursor: pointer;
+}
+
+.opt:hover {
+    border-color: var(--neon);
+}
+
+.opt span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+.opt b {
+    font-size: 18px;
+}
+
+.opt small {
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--muted);
+}
+
+.opt .chev {
+    flex: none;
+    color: var(--muted);
+}
+
 /* Hoja de confirmación */
 .scrim {
     position: fixed;
     inset: 0;
     z-index: 50;
     background: rgba(0, 0, 0, .7);
+}
+
+.scrim.pscrim {
+    z-index: 40;
 }
 
 .sheet {
@@ -729,6 +1091,34 @@ select:focus-visible {
         height: fit-content;
         border-radius: 22px;
         border: 1px solid var(--line2);
+    }
+
+    .busqueda {
+        inset: 0;
+        margin: auto;
+        width: 560px;
+        max-width: calc(100vw - 32px);
+        height: fit-content;
+        min-height: min(580px, 85vh);
+        max-height: 85vh;
+        border-radius: 22px;
+        border: 1px solid var(--line2);
+    }
+
+    .phead {
+        padding: 20px 24px 12px;
+    }
+
+    .nav {
+        margin-bottom: 18px;
+    }
+
+    .pbody {
+        padding: 8px 24px 28px;
+    }
+
+    .times.g {
+        grid-template-columns: repeat(6, 1fr);
     }
 }
 

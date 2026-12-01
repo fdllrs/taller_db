@@ -1052,3 +1052,289 @@ test('mis_reservas returns propias and unidas from today onward with jugadores o
         }
     });
 });
+
+test('ventana_de_reserva returns {desde, hasta} from hoy to hoy + 14 in Argentina timezone and rejects invalid params', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            adminCredentials: {username: 'admin_win', password: 'padel_admin_password_2026'},
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+
+            const noSession = await callProc(base, 'ventana_de_reserva', {});
+            assert.equal(noSession.status, 401);
+            assert.equal(noSession.body.codigo, 'sin_sesion');
+
+            const token = await registerPlayer(base, 'jugador_win');
+
+            const extra = await callProc(base, 'ventana_de_reserva', {dias: 14}, token);
+            assert.equal(extra.status, 400);
+            assert.equal(extra.body.codigo, 'parametros_invalidos');
+
+            const clock = await readArgentinaClock(validatedPool);
+            const res = await callProc(base, 'ventana_de_reserva', {}, token);
+            assert.equal(res.status, 200);
+            assert.deepEqual(res.body, {desde: clock.desde, hasta: clock.hasta});
+
+            // Verify hasta is exactly 14 days after desde.
+            const {rows: [span]} = await validatedPool.query(
+                `SELECT ($2::date - $1::date) AS dias`,
+                [res.body.desde, res.body.hasta],
+            );
+            assert.equal(span.dias, 14);
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('buscar_horarios validates params/errors, respects hora_desde <= inicio < hora_hasta, duration, Horario, occupied and started blocks', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
+
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+
+            const noSession = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: '2026-12-01',
+            });
+            assert.equal(noSession.status, 401);
+            assert.equal(noSession.body.codigo, 'sin_sesion');
+
+            const token = await registerPlayer(base, 'jugador_buscar');
+
+            const {rows: [clock]} = await validatedPool.query(
+                `SELECT localtimestamp::date AS hoy,
+                        (localtimestamp::date - 1) AS ayer,
+                        (localtimestamp::date + 14) AS limite,
+                        (localtimestamp::date + 15) AS pasado_limite,
+                        EXTRACT(ISODOW FROM localtimestamp::date)::int AS dow_hoy,
+                        to_char(localtimestamp, 'HH24:MI') AS hora_actual,
+                        (
+                            SELECT (localtimestamp::date + offset_dias)
+                            FROM generate_series(1, 14) AS offset_dias
+                            WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 7
+                            LIMIT 1
+                        ) AS proximo_domingo,
+                        (
+                            SELECT (localtimestamp::date + offset_dias)
+                            FROM generate_series(1, 14) AS offset_dias
+                            WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 5
+                            LIMIT 1
+                        ) AS proximo_habil`,
+            );
+
+            // 400 parametros_invalidos
+            const badHora = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_habil,
+                hora_desde: '09:15',
+            }, token);
+            assert.equal(badHora.status, 400);
+            assert.equal(badHora.body.codigo, 'parametros_invalidos');
+
+            const badBloques = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_habil,
+                bloques: 0,
+            }, token);
+            assert.equal(badBloques.status, 400);
+            assert.equal(badBloques.body.codigo, 'parametros_invalidos');
+
+            // 409 duracion_minima
+            const shortDur = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_habil,
+                bloques: 1,
+            }, token);
+            assert.equal(shortDur.status, 409);
+            assert.equal(shortDur.body.codigo, 'duracion_minima');
+
+            // 409 fuera_de_ventana
+            const beforeWin = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.ayer,
+            }, token);
+            assert.equal(beforeWin.status, 409);
+            assert.equal(beforeWin.body.codigo, 'fuera_de_ventana');
+
+            const afterWin = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.pasado_limite,
+            }, token);
+            assert.equal(afterWin.status, 409);
+            assert.equal(afterWin.body.codigo, 'fuera_de_ventana');
+
+            // Empty locality returns [].
+            const emptyLoc = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'belgrano',
+                fecha: clock.proximo_habil,
+            }, token);
+            assert.equal(emptyLoc.status, 200);
+            assert.deepEqual(emptyLoc.body, []);
+
+            // Reserve palermo cancha 1 at 19:00-20:00 (2 blocks) and hollywood cancha 1 at 19:00-20:00.
+            await validatedPool.query(
+                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
+                 VALUES ('palermo', 1, $1, '19:00', 'jugador_buscar', NULL),
+                        ('hollywood', 1, $1, '19:00', 'jugador_buscar', NULL)`,
+                [clock.proximo_habil],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
+                 VALUES ('palermo', 1, $1, '19:00', '19:00'), ('palermo', 1, $1, '19:30', '19:00'),
+                        ('hollywood', 1, $1, '19:00', '19:00'), ('hollywood', 1, $1, '19:30', '19:00')`,
+                [clock.proximo_habil],
+            );
+
+            // Default bloques (2), no hora filter: ordered by hora, respects club Horario & occupied blocks.
+            const allDay = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_habil,
+            }, token);
+            assert.equal(allDay.status, 200);
+            const hours = allDay.body.map(entry => entry.hora);
+            assert.deepEqual(hours, [...hours].sort());
+            assert.equal(hours[0], '08:00');
+            assert.equal(hours.at(-1), '23:00');
+            assert.equal(hours.includes('23:30'), false); // 23:30 + 1h > 24:00
+
+            // At 08:00 only palermo (opens 08:00) is free; hollywood opens 09:00.
+            assert.deepEqual(allDay.body.find(e => e.hora === '08:00')?.opciones, [
+                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 1, nombre_cancha: 'Cancha 1'},
+                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 2, nombre_cancha: 'Cancha 2'},
+            ]);
+
+            // At 18:30 and 19:00 only Cancha 2 of each club is free (Cancha 1 occupied 19:00-20:00).
+            assert.deepEqual(allDay.body.find(e => e.hora === '18:30')?.opciones, [
+                {club: 'hollywood', nombre_club: 'Hollywood Pádel', cancha: 2, nombre_cancha: 'Cancha Techo'},
+                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 2, nombre_cancha: 'Cancha 2'},
+            ]);
+            assert.deepEqual(allDay.body.find(e => e.hora === '19:00')?.opciones, [
+                {club: 'hollywood', nombre_club: 'Hollywood Pádel', cancha: 2, nombre_cancha: 'Cancha Techo'},
+                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 2, nombre_cancha: 'Cancha 2'},
+            ]);
+
+            // At 22:30 hollywood closes 23:00 so only palermo fits 1h (22:30-23:30).
+            assert.deepEqual(allDay.body.find(e => e.hora === '22:30')?.opciones, [
+                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 1, nombre_cancha: 'Cancha 1'},
+                {club: 'palermo', nombre_club: 'Pádel Palermo', cancha: 2, nombre_cancha: 'Cancha 2'},
+            ]);
+
+            // Filter by hora_desde <= inicio < hora_hasta with hora_hasta = 24:00 and bloques = 3 (1h30).
+            const night1h30 = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_habil,
+                hora_desde: '18:00',
+                hora_hasta: '24:00',
+                bloques: 3,
+            }, token);
+            assert.equal(night1h30.status, 200);
+            assert.ok(night1h30.body.every(e => e.hora >= '18:00' && e.hora < '24:00'));
+            assert.equal(night1h30.body.find(e => e.hora === '18:00')?.opciones.length, 2); // only Cancha 2 of each club fits 18:00-19:30
+            assert.equal(night1h30.body.some(e => e.hora === '23:00'), false); // 23:00 + 1h30 = 24:30 > 24:00
+            assert.equal(night1h30.body.at(-1)?.hora, '22:30'); // 22:30 + 1h30 = 24:00 fits at palermo
+
+            // Morning window [08:00, 12:00): 11:30 is included, 12:00 is strictly excluded (< hora_hasta).
+            const morning = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_habil,
+                hora_desde: '08:00',
+                hora_hasta: '12:00',
+                bloques: 4,
+            }, token);
+            assert.equal(morning.status, 200);
+            assert.equal(morning.body[0]?.hora, '08:00');
+            assert.equal(morning.body.at(-1)?.hora, '11:30');
+            assert.equal(morning.body.some(e => e.hora === '12:00'), false);
+
+            // Sunday: palermo closed, only hollywood (09:00-22:00) available; boundary hoy + 14 allowed.
+            const sunday = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_domingo,
+                bloques: 2,
+            }, token);
+            assert.equal(sunday.status, 200);
+            assert.equal(sunday.body[0]?.hora, '09:00');
+            assert.equal(sunday.body.at(-1)?.hora, '21:00');
+            assert.ok(sunday.body.every(e => e.opciones.every(o => o.club === 'hollywood')));
+
+            const onLimite = await callProc(base, 'buscar_horarios', {
+                provincia: 'pba',
+                localidad: 'vicente_lopez',
+                fecha: clock.limite,
+            }, token);
+            assert.equal(onLimite.status, 200);
+            assert.ok(onLimite.body.length > 0);
+
+            // Today: already-started blocks (hora <= localtimestamp) MUST be excluded.
+            await validatedPool.query(
+                `INSERT INTO ssot.clubes (club, nombre, provincia, localidad)
+                 VALUES ('siempre_abierto', 'Siempre Abierto', 'caba', 'palermo')`,
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.canchas (club, cancha, nombre)
+                 VALUES ('siempre_abierto', 1, 'Cancha Única')`,
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.horarios (club, dia_semana, apertura, cierre)
+                 VALUES ('siempre_abierto', $1, '00:00', '24:00')`,
+                [clock.dow_hoy],
+            );
+            const todayRes = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.hoy,
+            }, token);
+            assert.equal(todayRes.status, 200);
+            assert.equal(todayRes.body.some(e => e.hora === '00:00'), false);
+            for (const entry of todayRes.body) {
+                assert.ok(entry.hora > clock.hora_actual, `Expected ${entry.hora} > ${clock.hora_actual}`);
+            }
+
+            // Inverted range [18:00, 12:00) yields [].
+            const emptyRange = await callProc(base, 'buscar_horarios', {
+                provincia: 'caba',
+                localidad: 'palermo',
+                fecha: clock.proximo_habil,
+                hora_desde: '18:00',
+                hora_hasta: '12:00',
+            }, token);
+            assert.equal(emptyRange.status, 200);
+            assert.deepEqual(emptyRange.body, []);
+        } finally {
+            await started.close();
+        }
+    });
+});

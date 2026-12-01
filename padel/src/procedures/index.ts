@@ -2,15 +2,26 @@ import type {Express} from 'express';
 import type {Pool} from 'pg';
 import type {Authentication} from 'ssot2026';
 import {registerProcedures, type AnyProcedureDefinition} from './framework.js';
+import {agendaProcedure} from './agenda.js';
 import {buscarHorariosProcedure} from './buscar-horarios.js';
 import {cancelarReservaProcedure} from './cancelar-reserva.js';
 import {listarClubesProcedure} from './listar-clubes.js';
 import {listarLocalidadesProcedure} from './listar-localidades.js';
+import {misClubesProcedure} from './mis-clubes.js';
 import {misReservasProcedure} from './mis-reservas.js';
 import {reservarProcedure} from './reservar.js';
 import {ventanaDeReservaProcedure} from './ventana-de-reserva.js';
 import {verClubProcedure} from './ver-club.js';
 
+export {
+    agendaParams,
+    agendaProcedure,
+    type AgendaCancha,
+    type AgendaHorario,
+    type AgendaPartida,
+    type AgendaReserva,
+    type AgendaResult,
+} from './agenda.js';
 export {
     blockIndexToTime,
     defineProcedure,
@@ -50,6 +61,11 @@ export {
     type LocalidadConClubes,
 } from './listar-localidades.js';
 export {
+    misClubesParams,
+    misClubesProcedure,
+    type ClubEncargado,
+} from './mis-clubes.js';
+export {
     misReservasParams,
     misReservasProcedure,
     type MisReservasPartida,
@@ -85,6 +101,8 @@ export const padelProcedures: readonly AnyProcedureDefinition[] = [
     reservarProcedure as AnyProcedureDefinition,
     cancelarReservaProcedure as AnyProcedureDefinition,
     misReservasProcedure as AnyProcedureDefinition,
+    misClubesProcedure as AnyProcedureDefinition,
+    agendaProcedure as AnyProcedureDefinition,
 ];
 
 export function registerProcedureApi(app: Express, pool: Pool, auth: Authentication): void {

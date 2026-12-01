@@ -1053,46 +1053,6 @@ test('mis_reservas returns propias and unidas from today onward with jugadores o
     });
 });
 
-test('ventana_de_reserva returns {desde, hasta} from hoy to hoy + 14 in Argentina timezone and rejects invalid params', async () => {
-    await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
-        const started = await startPadelServer({
-            port: 0,
-            host: '127.0.0.1',
-            databaseConfig: config,
-            jwtSecret: TEST_SECRET,
-            adminCredentials: {username: 'admin_win', password: 'padel_admin_password_2026'},
-        });
-        try {
-            const base = `http://127.0.0.1:${started.port}`;
-
-            const noSession = await callProc(base, 'ventana_de_reserva', {});
-            assert.equal(noSession.status, 401);
-            assert.equal(noSession.body.codigo, 'sin_sesion');
-
-            const token = await registerPlayer(base, 'jugador_win');
-
-            const extra = await callProc(base, 'ventana_de_reserva', {dias: 14}, token);
-            assert.equal(extra.status, 400);
-            assert.equal(extra.body.codigo, 'parametros_invalidos');
-
-            const clock = await readArgentinaClock(validatedPool);
-            const res = await callProc(base, 'ventana_de_reserva', {}, token);
-            assert.equal(res.status, 200);
-            assert.deepEqual(res.body, {desde: clock.desde, hasta: clock.hasta});
-
-            // Verify hasta is exactly 14 days after desde.
-            const {rows: [span]} = await validatedPool.query(
-                `SELECT ($2::date - $1::date) AS dias`,
-                [res.body.desde, res.body.hasta],
-            );
-            assert.equal(span.dias, 14);
-        } finally {
-            await started.close();
-        }
-    });
-});
-
 test('buscar_horarios validates params/errors, respects hora_desde <= inicio < hora_hasta, duration, Horario, occupied and started blocks', async () => {
     await withPadelDatabase(async ({pool, config}) => {
         const validatedPool = createValidatedPool(padelSystem, pool);
@@ -1333,6 +1293,275 @@ test('buscar_horarios validates params/errors, respects hora_desde <= inicio < h
             }, token);
             assert.equal(emptyRange.status, 200);
             assert.deepEqual(emptyRange.body, []);
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('ventana_de_reserva returns {desde, hasta} from hoy to hoy + 14 in Argentina timezone and rejects invalid params', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            adminCredentials: {username: 'admin_win', password: 'padel_admin_password_2026'},
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+
+            const noSession = await callProc(base, 'ventana_de_reserva', {});
+            assert.equal(noSession.status, 401);
+            assert.equal(noSession.body.codigo, 'sin_sesion');
+
+            const token = await registerPlayer(base, 'jugador_win');
+
+            const extra = await callProc(base, 'ventana_de_reserva', {dias: 14}, token);
+            assert.equal(extra.status, 400);
+            assert.equal(extra.body.codigo, 'parametros_invalidos');
+
+            const clock = await readArgentinaClock(validatedPool);
+            const res = await callProc(base, 'ventana_de_reserva', {}, token);
+            assert.equal(res.status, 200);
+            assert.deepEqual(res.body, {desde: clock.desde, hasta: clock.hasta});
+
+            // Verify hasta is exactly 14 days after desde.
+            const {rows: [span]} = await validatedPool.query(
+                `SELECT ($2::date - $1::date) AS dias`,
+                [res.body.desde, res.body.hasta],
+            );
+            assert.equal(span.dias, 14);
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('mis_clubes returns only Clubes where caller is in encargados_club and [] for players without clubs', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+            const tokenJugador = await registerPlayer(base, 'jugador_sin_club');
+            const tokenEncMulti = await registerPlayer(base, 'enc_multi_club');
+
+            await validatedPool.query(
+                `INSERT INTO ssot.encargados_club (club, usuario)
+                 VALUES ('palermo', 'enc_multi_club'), ('olivos', 'enc_multi_club')`,
+            );
+
+            // 400 on unexpected param.
+            const extra = await callProc(base, 'mis_clubes', {club: 'palermo'}, tokenEncMulti);
+            assert.equal(extra.status, 400);
+            assert.equal(extra.body.codigo, 'parametros_invalidos');
+
+            // Player with no clubs gets [].
+            const none = await callProc(base, 'mis_clubes', {}, tokenJugador);
+            assert.equal(none.status, 200);
+            assert.deepEqual(none.body, []);
+
+            // Encargado of palermo & olivos gets only those two clubs (ordered by nombre, club).
+            const multi = await callProc(base, 'mis_clubes', {}, tokenEncMulti);
+            assert.equal(multi.status, 200);
+            assert.deepEqual(multi.body, [
+                {club: 'olivos', nombre: 'Olivos Pádel Club'},
+                {club: 'palermo', nombre: 'Pádel Palermo'},
+            ]);
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('agenda enforces 403 no_autorizado, returns horario/canchas/reservas with hora_fin, a_nombre_de, partida.anotados, and supports Encargado reservar/cancelar', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+            const tokenJugador = await registerPlayer(base, 'jugador_agenda');
+            const tokenJugador2 = await registerPlayer(base, 'jugador_agenda_2');
+            const tokenEncPalermo = await registerPlayer(base, 'enc_agenda_palermo');
+            const tokenEncHollywood = await registerPlayer(base, 'enc_agenda_hollywood');
+
+            await validatedPool.query(
+                `INSERT INTO ssot.encargados_club (club, usuario)
+                 VALUES ('palermo', 'enc_agenda_palermo'), ('hollywood', 'enc_agenda_hollywood')`,
+            );
+
+            const {rows: [clock]} = await validatedPool.query(
+                `SELECT (
+                    SELECT (localtimestamp::date + offset_dias)
+                    FROM generate_series(1, 14) AS offset_dias
+                    WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 7
+                    LIMIT 1
+                ) AS proximo_domingo,
+                (
+                    SELECT (localtimestamp::date + offset_dias)
+                    FROM generate_series(1, 14) AS offset_dias
+                    WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
+                    LIMIT 1
+                ) AS proximo_habil`,
+            );
+
+            // 400 parametros_invalidos on invalid fecha or extra param.
+            const badFecha = await callProc(base, 'agenda', {club: 'palermo', fecha: '2026-02-30'}, tokenEncPalermo);
+            assert.equal(badFecha.status, 400);
+            assert.equal(badFecha.body.codigo, 'parametros_invalidos');
+
+            const extra = await callProc(base, 'agenda', {club: 'palermo', fecha: clock.proximo_habil, x: 1}, tokenEncPalermo);
+            assert.equal(extra.status, 400);
+            assert.equal(extra.body.codigo, 'parametros_invalidos');
+
+            // 403 no_autorizado for regular player, Encargado of another club, and non-existent club.
+            for (const [club, token] of [
+                ['palermo', tokenJugador],
+                ['palermo', tokenEncHollywood],
+                ['inexistente', tokenEncPalermo],
+            ]) {
+                const denied = await callProc(base, 'agenda', {club, fecha: clock.proximo_habil}, token);
+                assert.equal(denied.status, 403);
+                assert.equal(denied.body.codigo, 'no_autorizado');
+            }
+
+            // Closed day (Palermo Sunday) -> horario: null, canchas ordered, reservas: [].
+            const closed = await callProc(base, 'agenda', {club: 'palermo', fecha: clock.proximo_domingo}, tokenEncPalermo);
+            assert.equal(closed.status, 200);
+            assert.deepEqual(closed.body, {
+                horario: null,
+                canchas: [
+                    {cancha: 1, nombre: 'Cancha 1'},
+                    {cancha: 2, nombre: 'Cancha 2'},
+                ],
+                reservas: [],
+            });
+
+            // 1. Player reserves Cancha 1 at 19:00 for 3 blocks (19:00 - 20:30) and has SQL-seeded Partida with 2 jugadores.
+            const playerRes = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+                bloques: 3,
+            }, tokenJugador);
+            assert.equal(playerRes.status, 200);
+
+            await validatedPool.query(
+                `INSERT INTO ssot.partidas (club, cancha, fecha, hora_inicio)
+                 VALUES ('palermo', 1, $1, '19:00')`,
+                [clock.proximo_habil],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.partida_jugadores (club, cancha, fecha, hora_inicio, usuario, orden)
+                 VALUES ('palermo', 1, $1, '19:00', 'jugador_agenda', 1),
+                        ('palermo', 1, $1, '19:00', 'jugador_agenda_2', 2)`,
+                [clock.proximo_habil],
+            );
+
+            // 2. Encargado reserves Cancha 2 at 23:00 for 2 blocks (23:00 - 24:00) with a_nombre_de.
+            const encNamed = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 2,
+                fecha: clock.proximo_habil,
+                hora_inicio: '23:00',
+                bloques: 2,
+                a_nombre_de: 'Teléfono Carlos',
+            }, tokenEncPalermo);
+            assert.equal(encNamed.status, 200);
+
+            // 3. Encargado reserves Cancha 2 at 21:00 for 2 blocks with whitespace a_nombre_de -> stored as null.
+            const encBlank = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 2,
+                fecha: clock.proximo_habil,
+                hora_inicio: '21:00',
+                bloques: 2,
+                a_nombre_de: '   ',
+            }, tokenEncPalermo);
+            assert.equal(encBlank.status, 200);
+
+            const open = await callProc(base, 'agenda', {club: 'palermo', fecha: clock.proximo_habil}, tokenEncPalermo);
+            assert.equal(open.status, 200);
+            assert.deepEqual(open.body, {
+                horario: {apertura: '08:00', cierre: '24:00'},
+                canchas: [
+                    {cancha: 1, nombre: 'Cancha 1'},
+                    {cancha: 2, nombre: 'Cancha 2'},
+                ],
+                reservas: [
+                    {
+                        club: 'palermo',
+                        cancha: 1,
+                        fecha: clock.proximo_habil,
+                        hora_inicio: '19:00',
+                        hora_fin: '20:30',
+                        titular: 'jugador_agenda',
+                        a_nombre_de: null,
+                        partida: {anotados: 2},
+                    },
+                    {
+                        club: 'palermo',
+                        cancha: 2,
+                        fecha: clock.proximo_habil,
+                        hora_inicio: '21:00',
+                        hora_fin: '22:00',
+                        titular: 'enc_agenda_palermo',
+                        a_nombre_de: null,
+                        partida: null,
+                    },
+                    {
+                        club: 'palermo',
+                        cancha: 2,
+                        fecha: clock.proximo_habil,
+                        hora_inicio: '23:00',
+                        hora_fin: '24:00',
+                        titular: 'enc_agenda_palermo',
+                        a_nombre_de: 'Teléfono Carlos',
+                        partida: null,
+                    },
+                ],
+            });
+
+            // Encargado cancels jugador_agenda's reservation (with Partida and Jugadores).
+            const cancelPlayerRes = await callProc(base, 'cancelar_reserva', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+            }, tokenEncPalermo);
+            assert.equal(cancelPlayerRes.status, 200);
+            assert.deepEqual(cancelPlayerRes.body, {});
+
+            const afterCancel = await callProc(base, 'agenda', {club: 'palermo', fecha: clock.proximo_habil}, tokenEncPalermo);
+            assert.equal(afterCancel.status, 200);
+            assert.equal(afterCancel.body.reservas.length, 2);
+            assert.equal(
+                afterCancel.body.reservas.some(r => r.cancha === 1 && r.hora_inicio === '19:00'),
+                false,
+            );
         } finally {
             await started.close();
         }

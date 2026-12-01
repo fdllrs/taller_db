@@ -1,0 +1,426 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    ApiRequestError,
+    createApiClient,
+} from '../front-clubes/dist/api.js';
+import {
+    addDays,
+    BLOCK_HEIGHT_PX,
+    blockIndexToTime,
+    computeValidStartIndices,
+    formatDuracion,
+    formatFechaCorta,
+    formatFechaLarga,
+    isRangeFree,
+    reservationDisplayName,
+    sameReservationKey,
+    timeToBlockIndex,
+} from '../front-clubes/dist/format.js';
+import {
+    createNavWidget,
+    isPlainNavigationClick,
+    setNavWidgetActive,
+} from '../front-clubes/dist/nav.js';
+import {
+    DEFAULT_VISTA,
+    DEFAULT_VISTAS,
+    formatUrlSearch,
+    parseUrlState,
+    vistaHref,
+} from '../front-clubes/dist/url-state.js';
+import {createViewRegistry} from '../front-clubes/dist/views.js';
+import {createAgendaView} from '../front-clubes/dist/agenda.js';
+
+function createFakeDom() {
+    function makeNode(tagName) {
+        const attrs = new Map();
+        const classes = new Set();
+        const listeners = new Map();
+        const children = [];
+        const style = {setProperty() {}};
+        const syncClassAttr = () => {
+            if (classes.size === 0) attrs.delete('class');
+            else attrs.set('class', [...classes].join(' '));
+        };
+        const dataset = new Proxy({}, {
+            get(_target, prop) {
+                if (typeof prop !== 'string') return undefined;
+                return attrs.get('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()));
+            },
+            set(_target, prop, value) {
+                if (typeof prop !== 'string') return false;
+                attrs.set('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()), String(value));
+                return true;
+            },
+            deleteProperty(_target, prop) {
+                if (typeof prop !== 'string') return false;
+                attrs.delete('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()));
+                return true;
+            },
+        });
+        const node = {
+            tagName: tagName.toUpperCase(),
+            dataset,
+            children,
+            style,
+            textContent: '',
+            value: '',
+            disabled: false,
+            hidden: false,
+            type: '',
+            id: '',
+            name: '',
+            placeholder: '',
+            autocomplete: '',
+            focused: false,
+            classList: {
+                add(...names) { for (const n of names) if (n) classes.add(n); syncClassAttr(); },
+                remove(...names) { for (const n of names) classes.delete(n); syncClassAttr(); },
+                toggle(n, force) {
+                    const active = force === undefined ? !classes.has(n) : force;
+                    if (active) classes.add(n);
+                    else classes.delete(n);
+                    syncClassAttr();
+                    return active;
+                },
+                contains(n) { return classes.has(n); },
+            },
+            get className() { return attrs.get('class') ?? ''; },
+            set className(v) {
+                classes.clear();
+                for (const p of String(v).split(/\s+/).filter(Boolean)) classes.add(p);
+                syncClassAttr();
+            },
+            get href() { return attrs.get('href') ?? ''; },
+            set href(v) { attrs.set('href', String(v)); },
+            get title() { return attrs.get('title') ?? ''; },
+            set title(v) { attrs.set('title', String(v)); },
+            get target() { return attrs.get('target') ?? ''; },
+            set target(v) { attrs.set('target', String(v)); },
+            focus() { this.focused = true; },
+            setAttribute(name, v) {
+                attrs.set(name, String(v));
+                if (name === 'class') {
+                    classes.clear();
+                    for (const p of String(v).split(/\s+/).filter(Boolean)) classes.add(p);
+                }
+            },
+            getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+            hasAttribute(name) { return attrs.has(name); },
+            removeAttribute(name) { attrs.delete(name); },
+            append(...items) {
+                for (const item of items) {
+                    children.push(typeof item === 'string' ? {tagName: '#TEXT', textContent: item, children: []} : item);
+                }
+            },
+            replaceChildren(...items) {
+                children.length = 0;
+                node.append(...items);
+            },
+            addEventListener(type, fn) {
+                const list = listeners.get(type) ?? [];
+                list.push(fn);
+                listeners.set(type, list);
+            },
+            dispatch(type, init = {}) {
+                const event = {
+                    type,
+                    button: 0,
+                    pointerType: 'mouse',
+                    ctrlKey: false,
+                    metaKey: false,
+                    shiftKey: false,
+                    altKey: false,
+                    defaultPrevented: false,
+                    target: node,
+                    preventDefault() { this.defaultPrevented = true; },
+                    ...init,
+                };
+                for (const fn of listeners.get(type) ?? []) fn(event);
+                return event;
+            },
+            querySelector(selector) {
+                return node.findAll(matches(selector))[0] ?? null;
+            },
+            findAll(pred) {
+                const out = [];
+                const walk = cur => {
+                    if (pred(cur)) out.push(cur);
+                    for (const ch of cur.children ?? []) walk(ch);
+                };
+                walk(node);
+                return out;
+            },
+        };
+        return node;
+    }
+
+    function matches(selector) {
+        const attrMatch = /^\[([a-z-]+)(?:="([^"]*)")?\]$/.exec(selector);
+        if (attrMatch) {
+            const attr = attrMatch[1];
+            const val = attrMatch[2];
+            return cur => cur.hasAttribute?.(attr) && (val === undefined || cur.getAttribute(attr) === val);
+        }
+        if (selector.startsWith('.')) {
+            const cls = selector.slice(1);
+            return cur => cur.classList?.contains(cls) ?? false;
+        }
+        return () => false;
+    }
+
+    return {
+        makeNode,
+        install() {
+            const previousDocument = globalThis.document;
+            const docListeners = new Map();
+            globalThis.document = {
+                createElement(tag) { return makeNode(tag); },
+                addEventListener(type, fn) {
+                    const list = docListeners.get(type) ?? [];
+                    list.push(fn);
+                    docListeners.set(type, list);
+                },
+                removeEventListener(type, fn) {
+                    const list = docListeners.get(type) ?? [];
+                    docListeners.set(type, list.filter(item => item !== fn));
+                },
+            };
+            return () => {
+                if (previousDocument === undefined) delete globalThis.document;
+                else globalThis.document = previousDocument;
+            };
+        },
+    };
+}
+
+test('front-clubes url-state parses vista/club/fecha and supports extensible vistas for #29', () => {
+    assert.deepEqual(DEFAULT_VISTAS, ['agenda']);
+    assert.equal(DEFAULT_VISTA, 'agenda');
+
+    assert.deepEqual(parseUrlState(''), {vista: 'agenda', params: {}});
+    assert.deepEqual(parseUrlState('?vista=otra&club=palermo&fecha=2026-12-01'), {
+        vista: 'agenda',
+        club: 'palermo',
+        fecha: '2026-12-01',
+        params: {},
+    });
+    assert.deepEqual(parseUrlState('?vista=canchas&club=palermo&fecha=invalida&extra=1', ['agenda', 'canchas']), {
+        vista: 'canchas',
+        club: 'palermo',
+        params: {extra: '1'},
+    });
+
+    assert.equal(vistaHref('agenda'), '?vista=agenda');
+    assert.equal(vistaHref('agenda', {club: 'palermo', fecha: '2026-12-01'}), '?vista=agenda&club=palermo&fecha=2026-12-01');
+    assert.equal(formatUrlSearch({vista: 'canchas', club: 'hollywood', fecha: '', params: {a: 'b'}}), '?vista=canchas&club=hollywood&a=b');
+});
+
+test('front-clubes nav widget renders <a data-nav-widget> and respects Ctrl+click', () => {
+    const dom = createFakeDom();
+    const restore = dom.install();
+    try {
+        const navigated = [];
+        const link = createNavWidget({
+            href: '?vista=agenda&club=palermo&fecha=2026-12-01',
+            label: 'Pádel Palermo',
+            active: true,
+            className: 'e-nav-pill',
+            dataset: {clubSwitch: 'palermo'},
+            onNavigate: href => navigated.push(href),
+        });
+        assert.equal(link.tagName, 'A');
+        assert.equal(link.hasAttribute('data-nav-widget'), true);
+        assert.equal(link.getAttribute('aria-current'), 'page');
+        assert.equal(isPlainNavigationClick({button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false}), true);
+        assert.equal(isPlainNavigationClick({button: 0, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false}), false);
+
+        const plain = link.dispatch('click');
+        assert.equal(plain.defaultPrevented, true);
+        assert.deepEqual(navigated, ['?vista=agenda&club=palermo&fecha=2026-12-01']);
+
+        const ctrl = link.dispatch('click', {ctrlKey: true});
+        assert.equal(ctrl.defaultPrevented, false);
+        assert.equal(navigated.length, 1);
+
+        setNavWidgetActive(link, false);
+        assert.equal(link.classList.contains('on'), false);
+        assert.equal(link.getAttribute('aria-current'), null);
+    } finally {
+        restore();
+    }
+});
+
+test('front-clubes api client stores session in memory, fetches /clubes/reloj, and handles 401 expiry', async () => {
+    const calls = [];
+    const responses = [
+        {status: 200, body: {token: 'tok-enc', expiresIn: 3600, user: {id: 'u1', usuario: 'enc_palermo'}}},
+        {status: 200, body: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '14:15'}},
+        {status: 200, body: [{club: 'palermo', nombre: 'Pádel Palermo'}]},
+        {status: 401, body: {error: 'La sesión venció.', codigo: 'sin_sesion'}},
+    ];
+    let expired = 0;
+    const api = createApiClient({
+        fetch: async (url, init) => {
+            calls.push({url: String(url), init});
+            const next = responses.shift();
+            return new Response(JSON.stringify(next.body), {
+                status: next.status,
+                headers: {'Content-Type': 'application/json'},
+            });
+        },
+        onSessionExpired: () => { expired++; },
+    });
+
+    await api.login('enc_palermo', 'encargado_palermo');
+    assert.equal(api.isAuthenticated(), true);
+
+    const clock = await api.getClock();
+    assert.deepEqual(clock, {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '14:15'});
+    assert.equal(calls[1].url, '/clubes/reloj');
+    assert.equal(calls[1].init.method, 'GET');
+
+    const clubs = await api.callProcedure('mis_clubes');
+    assert.deepEqual(clubs, [{club: 'palermo', nombre: 'Pádel Palermo'}]);
+
+    await assert.rejects(
+        () => api.callProcedure('agenda', {club: 'palermo', fecha: '2026-12-01'}),
+        err => err instanceof ApiRequestError && err.status === 401 && err.codigo === 'sin_sesion',
+    );
+    assert.equal(api.isAuthenticated(), false);
+    assert.equal(expired, 1);
+});
+
+test('front-clubes format helpers handle 40px blocks, a_nombre_de fallback, ranges, and dates', () => {
+    assert.equal(BLOCK_HEIGHT_PX, 40);
+    assert.equal(timeToBlockIndex('08:00'), 16);
+    assert.equal(timeToBlockIndex('24:00'), 48);
+    assert.equal(blockIndexToTime(17), '08:30');
+    assert.equal(blockIndexToTime(48), '24:00');
+    assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+    assert.equal(formatFechaCorta('2026-11-25'), 'Mié 25 nov');
+    assert.equal(formatFechaLarga('2026-11-25'), 'Miércoles 25 de noviembre');
+    assert.equal(formatDuracion(2), '1 h');
+    assert.equal(formatDuracion(3), '1 h 30');
+
+    assert.equal(reservationDisplayName({titular: 'ana', a_nombre_de: null}), 'ana');
+    assert.equal(reservationDisplayName({titular: 'ana', a_nombre_de: '  '}), 'ana');
+    assert.equal(reservationDisplayName({titular: 'enc_palermo', a_nombre_de: 'Teléfono Carlos'}), 'Teléfono Carlos');
+
+    const r1 = {
+        club: 'palermo',
+        cancha: 1,
+        fecha: '2026-12-01',
+        hora_inicio: '19:00',
+        hora_fin: '20:30',
+        titular: 'ana',
+        a_nombre_de: null,
+        partida: {anotados: 2},
+    };
+    assert.equal(sameReservationKey(r1, {...r1}), true);
+
+    const bounds = {openIdx: 36, closeIdx: 44, afterHora: '18:15'}; // 18:00 .. 22:00, started <= 18:15
+    assert.equal(isRangeFree([r1], 1, 36, 38, bounds), false); // 18:00 <= 18:15
+    assert.equal(isRangeFree([r1], 1, 37, 39, bounds), false); // 18:30-19:30 overlaps 19:00-20:30
+    assert.equal(isRangeFree([r1], 1, 41, 43, bounds), true);  // 20:30-21:30 free
+    assert.equal(isRangeFree([r1], 1, 37, 39, {...bounds, exclude: r1}), true); // #28 self-overlap ignored!
+
+    assert.deepEqual(
+        computeValidStartIndices([r1], 1, 2, bounds).map(blockIndexToTime),
+        ['20:30', '21:00'],
+    );
+});
+
+test('createAgendaView exposes extension hooks for #28 and createViewRegistry supports #29 views', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const dom = createFakeDom();
+    const restore = dom.install();
+    try {
+        const defaultAgenda = createAgendaView();
+        const registry = createViewRegistry([defaultAgenda], [{
+            id: 'canchas',
+            label: 'Canchas',
+            render() {},
+        }]);
+        assert.deepEqual(registry.list.map(v => v.id), ['agenda', 'canchas']);
+
+        const hookEvents = [];
+        const customAgenda = createAgendaView({
+            onSlotPointerDown(ctx) {
+                hookEvents.push(['slot', ctx.cancha, ctx.hora]);
+                return true;
+            },
+            onSelectReservation(ctx) {
+                hookEvents.push(['res', ctx.reserva.cancha, ctx.reserva.hora_inicio]);
+                return true;
+            },
+            renderColumnOverlay(ctx) {
+                hookEvents.push(['overlay', ctx.cancha.cancha]);
+            },
+        });
+
+        const container = dom.makeNode('div');
+        const cleanup = customAgenda.render(container, {
+            api: {
+                getSession: () => null,
+                getUser: () => ({id: 'u1', usuario: 'enc_palermo'}),
+                isAuthenticated: () => true,
+                clearSession: () => {},
+                login: async () => { throw new Error('unused'); },
+                logout: async () => {},
+                getClock: async () => ({desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'}),
+                callProcedure: async () => ({
+                    horario: {apertura: '18:00', cierre: '21:00'},
+                    canchas: [{cancha: 1, nombre: 'Cancha 1'}],
+                    reservas: [{
+                        club: 'palermo',
+                        cancha: 1,
+                        fecha: '2026-12-01',
+                        hora_inicio: '19:00',
+                        hora_fin: '20:00',
+                        titular: 'ana',
+                        a_nombre_de: 'Carlos',
+                        partida: {anotados: 3},
+                    }],
+                }),
+            },
+            user: {id: 'u1', usuario: 'enc_palermo'},
+            clubs: [{club: 'palermo', nombre: 'Pádel Palermo'}],
+            activeClub: {club: 'palermo', nombre: 'Pádel Palermo'},
+            activeFecha: '2026-12-01',
+            clock: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'},
+            urlState: parseUrlState('?vista=agenda&club=palermo&fecha=2026-12-01'),
+            navigate: () => {},
+            createNav: opts => {
+                const a = dom.makeNode('a');
+                a.href = opts.href;
+                a.dataset['navWidget'] = '';
+                a.textContent = opts.label;
+                return a;
+            },
+            reload: () => {},
+        });
+
+        await flush();
+        await flush();
+
+        const slot = container.querySelector('[data-hora="18:00"]');
+        assert.ok(slot);
+        slot.dispatch('pointerdown');
+
+        const resBtn = container.querySelector('[data-res-inicio="19:00"]');
+        assert.ok(resBtn);
+        resBtn.dispatch('click');
+
+        assert.deepEqual(hookEvents, [
+            ['overlay', 1],
+            ['slot', 1, '18:00'],
+            ['res', 1, '19:00'],
+        ]);
+
+        cleanup?.();
+    } finally {
+        restore();
+    }
+});

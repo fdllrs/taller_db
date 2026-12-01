@@ -22,6 +22,8 @@ export type CreatePadelAppOptions = CreateAppOptions;
 
 export const FRONT_JUGADORES_MOUNT = '/jugadores';
 const frontJugadoresDir = fileURLToPath(new URL('../front-jugadores', import.meta.url));
+export const FRONT_CLUBES_MOUNT = '/clubes';
+const frontClubesDir = fileURLToPath(new URL('../front-clubes', import.meta.url));
 
 function registerFrontJugadores(app: Express, pool: Pool, auth: Authentication): void {
     app.get([FRONT_JUGADORES_MOUNT, `${FRONT_JUGADORES_MOUNT}/`], (_req, res) => {
@@ -36,10 +38,24 @@ function registerFrontJugadores(app: Express, pool: Pool, auth: Authentication):
     app.use(`${FRONT_JUGADORES_MOUNT}/dist`, express.static(join(frontJugadoresDir, 'dist')));
 }
 
+function registerFrontClubes(app: Express, pool: Pool, auth: Authentication): void {
+    app.get([FRONT_CLUBES_MOUNT, `${FRONT_CLUBES_MOUNT}/`], (_req, res) => {
+        res.sendFile('index.html', {root: frontClubesDir});
+    });
+    app.get(`${FRONT_CLUBES_MOUNT}/reloj`, requireUser(auth), async (_req, res) => {
+        const clock = await readArgentinaClock(pool);
+        res.setHeader('Cache-Control', 'no-store');
+        res.json(clock);
+    });
+    app.use(`${FRONT_CLUBES_MOUNT}/styles`, express.static(join(frontClubesDir, 'styles')));
+    app.use(`${FRONT_CLUBES_MOUNT}/dist`, express.static(join(frontClubesDir, 'dist')));
+}
+
 // Extensibility hook where downstream tickets (#22-#29) register procedures and static fronts.
 export const registerPadelRoutes: ExtraRoutes = (app, pool, auth) => {
     registerProcedureApi(app, pool, auth);
     registerFrontJugadores(app, pool, auth);
+    registerFrontClubes(app, pool, auth);
 };
 
 function composeExtraRoutes(extraRoutes?: ExtraRoutes): ExtraRoutes {

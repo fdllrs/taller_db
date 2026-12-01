@@ -4,6 +4,7 @@ import {createClubesTab} from './clubes.js';
 import {createMisReservasTab} from './mis-reservas.js';
 import type {NavWidgetOptions} from './nav.js';
 import {createPartidasTab} from './partidas.js';
+import {createSearchFlowState, mountSearchFlow} from './search-flow.js';
 import type {PlayerUrlState, TabId} from './url-state.js';
 
 export type ReservationKeyHook = {
@@ -45,15 +46,33 @@ export type TabDefinition = {
 
 export type TabRegistry = Readonly<Record<TabId, TabDefinition>>;
 
+function createDefaultPartidasTab(): TabDefinition {
+    const searchState = createSearchFlowState();
+    return createPartidasTab({
+        renderTopSlot: (topSlot, context) => {
+            const search = mountSearchFlow(topSlot, {
+                api: context.api,
+                state: searchState,
+                ...(context.onSelectFreeBlock !== undefined
+                    ? {onSelectFreeBlock: context.onSelectFreeBlock}
+                    : {}),
+            });
+            return () => {
+                search.destroy();
+            };
+        },
+    });
+}
+
 export const defaultTabs: TabRegistry = {
-    partidas: createPartidasTab(),
+    partidas: createDefaultPartidasTab(),
     clubes: createClubesTab(),
     'mis-reservas': createMisReservasTab(),
 };
 
 export function createTabRegistry(overrides: Partial<TabRegistry> = {}): TabRegistry {
     return {
-        partidas: overrides.partidas ?? defaultTabs.partidas,
+        partidas: overrides.partidas ?? createDefaultPartidasTab(),
         clubes: overrides.clubes ?? defaultTabs.clubes,
         'mis-reservas': overrides['mis-reservas'] ?? defaultTabs['mis-reservas'],
     };

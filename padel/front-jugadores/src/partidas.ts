@@ -2,7 +2,7 @@ import {ApiRequestError, type ReservationWindow} from './api.js';
 import {buildDateHeader, buildPlayerCircles, claveKey, isAbortError} from './cards.js';
 import type {LocalidadItem} from './clubes.js';
 import {dateRange, formatFechaTile} from './format.js';
-import type {TabContext, TabDefinition} from './tabs.js';
+import type {TabCleanup, TabContext, TabDefinition} from './tabs.js';
 import {tabHref} from './url-state.js';
 
 export type PartidaAbiertaItem = {
@@ -17,7 +17,7 @@ export type PartidaAbiertaItem = {
 };
 
 export type PartidasTabOptions = {
-    readonly renderTopSlot?: (container: HTMLElement, context: TabContext) => void;
+    readonly renderTopSlot?: (container: HTMLElement, context: TabContext) => void | TabCleanup;
 };
 
 function errorMessage(error: unknown, fallback: string): string {
@@ -53,17 +53,21 @@ export function createPartidasTab(options: PartidasTabOptions = {}): TabDefiniti
             let cachedPartidas: readonly PartidaAbiertaItem[] | null = null;
             let listContainer: HTMLDivElement | null = null;
 
+            let topSlot: HTMLDivElement | null = null;
+            let topSlotCleanup: TabCleanup | undefined;
+            if (options.renderTopSlot) {
+                topSlot = document.createElement('div');
+                topSlot.dataset['partidasTopSlot'] = '';
+                const cleanup = options.renderTopSlot(topSlot, context);
+                if (typeof cleanup === 'function') {
+                    topSlotCleanup = cleanup;
+                }
+            }
+
             function buildShellPrefix(): HTMLElement[] {
                 const heading = document.createElement('h1');
                 heading.textContent = 'Partidas';
-                const nodes: HTMLElement[] = [heading];
-                if (options.renderTopSlot) {
-                    const topSlot = document.createElement('div');
-                    topSlot.dataset['partidasTopSlot'] = '';
-                    options.renderTopSlot(topSlot, context);
-                    nodes.push(topSlot);
-                }
-                return nodes;
+                return topSlot !== null ? [heading, topSlot] : [heading];
             }
 
             function renderCards(): void {
@@ -341,6 +345,7 @@ export function createPartidasTab(options: PartidasTabOptions = {}): TabDefiniti
             void init();
 
             return () => {
+                topSlotCleanup?.();
                 controller.abort();
             };
         },

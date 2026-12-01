@@ -7,6 +7,7 @@ import {defineRecord} from 'system-definition';
 import {
     parseProcedureParams,
     readArgentinaClock,
+    reservarProcedure,
     withTransaction,
 } from '../dist/procedures/index.js';
 import {startPadelServer} from '../dist/server.js';
@@ -184,6 +185,12 @@ test('ver_club returns court blocks, marks started and reserved blocks occupied,
     await withPadelDatabase(async ({pool, config}) => {
         const validatedPool = createValidatedPool(padelSystem, pool);
         await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
         const started = await startPadelServer({
             port: 0,
             host: '127.0.0.1',
@@ -206,7 +213,7 @@ test('ver_club returns court blocks, marks started and reserved blocks occupied,
                         to_char(localtimestamp, 'HH24:MI') AS hora_actual,
                         (
                             SELECT (localtimestamp::date + offset_dias)
-                            FROM generate_series(0, 14) AS offset_dias
+                            FROM generate_series(1, 14) AS offset_dias
                             WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 7
                             LIMIT 1
                         ) AS proximo_domingo,
@@ -357,6 +364,12 @@ test('procedure framework helpers support optional params, transactions (commit/
     await withPadelDatabase(async ({pool, config}) => {
         const validatedPool = createValidatedPool(padelSystem, pool);
         await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
         const started = await startPadelServer({
             port: 0,
             host: '127.0.0.1',
@@ -398,6 +411,642 @@ test('procedure framework helpers support optional params, transactions (commit/
             );
             const failRows = await validatedPool.query(`SELECT nombre FROM ssot.provincias WHERE provincia = 'tx_fail'`);
             assert.equal(failRows.rows.length, 0);
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('reservar validates cancha_inexistente, creates reserva and consecutive bloques_reservados with optional a_nombre_de', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+            const token = await registerPlayer(base, 'jugador_res_ok');
+
+            const {rows: [clock]} = await validatedPool.query(
+                `SELECT (
+                    SELECT (localtimestamp::date + offset_dias)
+                    FROM generate_series(1, 14) AS offset_dias
+                    WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
+                    LIMIT 1
+                ) AS proximo_habil`,
+            );
+
+            // 404 cancha_inexistente
+            const noCancha = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 99,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+                bloques: 2,
+            }, token);
+            assert.equal(noCancha.status, 404);
+            assert.equal(noCancha.body.codigo, 'cancha_inexistente');
+
+            // 200 happy path without a_nombre_de (and 3 blocks)
+            const ok = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+                bloques: 3,
+            }, token);
+            assert.equal(ok.status, 200);
+            assert.deepEqual(ok.body, {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+            });
+
+            const {rows: resRows} = await validatedPool.query(
+                `SELECT titular, a_nombre_de FROM ssot.reservas WHERE club = 'palermo' AND cancha = 1 AND fecha = $1 AND hora_inicio = '19:00'`,
+                [clock.proximo_habil],
+            );
+            assert.deepEqual(resRows, [{titular: 'jugador_res_ok', a_nombre_de: null}]);
+
+            const {rows: blockRows} = await validatedPool.query(
+                `SELECT hora FROM ssot.bloques_reservados WHERE club = 'palermo' AND cancha = 1 AND fecha = $1 AND hora_inicio = '19:00' ORDER BY hora`,
+                [clock.proximo_habil],
+            );
+            assert.deepEqual(blockRows.map(r => r.hora), ['19:00', '19:30', '20:00']);
+
+            // 200 with a_nombre_de (up to midnight cierre 24:00)
+            const okNamed = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 2,
+                fecha: clock.proximo_habil,
+                hora_inicio: '23:00',
+                bloques: 2,
+                a_nombre_de: 'Teléfono Martín',
+            }, token);
+            assert.equal(okNamed.status, 200);
+            const {rows: namedRows} = await validatedPool.query(
+                `SELECT titular, a_nombre_de FROM ssot.reservas WHERE club = 'palermo' AND cancha = 2 AND fecha = $1 AND hora_inicio = '23:00'`,
+                [clock.proximo_habil],
+            );
+            assert.deepEqual(namedRows, [{titular: 'jugador_res_ok', a_nombre_de: 'Teléfono Martín'}]);
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('reservar enforces duracion_minima, fuera_de_ventana, ya_empezo, fuera_de_horario, horario_ocupado, and concurrency', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+            const token1 = await registerPlayer(base, 'jugador_res_1');
+            const token2 = await registerPlayer(base, 'jugador_res_2');
+
+            const {rows: [clock]} = await validatedPool.query(
+                `SELECT localtimestamp::date AS hoy,
+                        (localtimestamp::date - 1) AS ayer,
+                        (localtimestamp::date + 15) AS pasado_limite,
+                        EXTRACT(ISODOW FROM localtimestamp::date)::int AS dow_hoy,
+                        (
+                            SELECT (localtimestamp::date + offset_dias)
+                            FROM generate_series(1, 14) AS offset_dias
+                            WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 7
+                            LIMIT 1
+                        ) AS proximo_domingo,
+                        (
+                            SELECT (localtimestamp::date + offset_dias)
+                            FROM generate_series(1, 14) AS offset_dias
+                            WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
+                            LIMIT 1
+                        ) AS proximo_habil`,
+            );
+
+            // 400 parametros_invalidos on non-:00/:30 start time.
+            const badHora = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:15',
+                bloques: 2,
+            }, token1);
+            assert.equal(badHora.status, 400);
+            assert.equal(badHora.body.codigo, 'parametros_invalidos');
+
+            // 409 duracion_minima
+            const minDur = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+                bloques: 1,
+            }, token1);
+            assert.equal(minDur.status, 409);
+            assert.equal(minDur.body.codigo, 'duracion_minima');
+
+            // 409 fuera_de_ventana (ayer & hoy + 15)
+            const beforeWin = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.ayer,
+                hora_inicio: '19:00',
+                bloques: 2,
+            }, token1);
+            assert.equal(beforeWin.status, 409);
+            assert.equal(beforeWin.body.codigo, 'fuera_de_ventana');
+
+            const afterWin = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.pasado_limite,
+                hora_inicio: '19:00',
+                bloques: 2,
+            }, token1);
+            assert.equal(afterWin.status, 409);
+            assert.equal(afterWin.body.codigo, 'fuera_de_ventana');
+
+            // 409 ya_empezo (today at 00:00 has always started on today's date)
+            await validatedPool.query(
+                `INSERT INTO ssot.clubes (club, nombre, provincia, localidad)
+                 VALUES ('abierto_hoy', 'Abierto Hoy', 'caba', 'palermo')`,
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.canchas (club, cancha, nombre)
+                 VALUES ('abierto_hoy', 1, 'Cancha 1')`,
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.horarios (club, dia_semana, apertura, cierre)
+                 VALUES ('abierto_hoy', $1, '00:00', '24:00')`,
+                [clock.dow_hoy],
+            );
+            const startedToday = await callProc(base, 'reservar', {
+                club: 'abierto_hoy',
+                cancha: 1,
+                fecha: clock.hoy,
+                hora_inicio: '00:00',
+                bloques: 2,
+            }, token1);
+            assert.equal(startedToday.status, 409);
+            assert.equal(startedToday.body.codigo, 'ya_empezo');
+
+            // 409 fuera_de_horario: closed day (Palermo Sunday)
+            const closedDay = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_domingo,
+                hora_inicio: '19:00',
+                bloques: 2,
+            }, token1);
+            assert.equal(closedDay.status, 409);
+            assert.equal(closedDay.body.codigo, 'fuera_de_horario');
+
+            // 409 fuera_de_horario: before apertura (Palermo opens 08:00)
+            const beforeOpen = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '07:30',
+                bloques: 2,
+            }, token1);
+            assert.equal(beforeOpen.status, 409);
+            assert.equal(beforeOpen.body.codigo, 'fuera_de_horario');
+
+            // 409 fuera_de_horario: midnight overflow (23:30 + 2 blocks > 24:00)
+            const midnightOverflow = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '23:30',
+                bloques: 2,
+            }, token1);
+            assert.equal(midnightOverflow.status, 409);
+            assert.equal(midnightOverflow.body.codigo, 'fuera_de_horario');
+
+            // Concurrent reservations on the exact same Bloque: 1 wins, 1 gets horario_ocupado!
+            const [resA, resB] = await Promise.all([
+                callProc(base, 'reservar', {
+                    club: 'palermo',
+                    cancha: 1,
+                    fecha: clock.proximo_habil,
+                    hora_inicio: '19:00',
+                    bloques: 2,
+                }, token1),
+                callProc(base, 'reservar', {
+                    club: 'palermo',
+                    cancha: 1,
+                    fecha: clock.proximo_habil,
+                    hora_inicio: '19:00',
+                    bloques: 2,
+                }, token2),
+            ]);
+            const statuses = [resA.status, resB.status].sort((a, b) => a - b);
+            assert.deepEqual(statuses, [200, 409]);
+            const loser = resA.status === 409 ? resA : resB;
+            assert.equal(loser.body.codigo, 'horario_ocupado');
+
+            // Overlapping reservation starting at 18:30 (2 blocks -> 18:30 & 19:00) hits bloques_reservados PK -> 409 horario_ocupado, leaving zero partial rows!
+            const overlap = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '18:30',
+                bloques: 2,
+            }, token2);
+            assert.equal(overlap.status, 409);
+            assert.equal(overlap.body.codigo, 'horario_ocupado');
+
+            const {rows: partialReservas} = await validatedPool.query(
+                `SELECT 1 FROM ssot.reservas WHERE club = 'palermo' AND cancha = 1 AND fecha = $1 AND hora_inicio = '18:30'`,
+                [clock.proximo_habil],
+            );
+            assert.equal(partialReservas.length, 0);
+
+            // Non-23505 DB errors are rethrown cleanly (not swallowed as horario_ocupado).
+            const failingPool = {
+                async connect() {
+                    return {
+                        async query(sql) {
+                            if (sql.includes('FROM ssot.canchas')) {
+                                return {rows: [{fuera_de_ventana: false, es_hoy: false, hora_actual: '10:00', dia_semana: 1}]};
+                            }
+                            if (sql.includes('FROM ssot.horarios')) {
+                                return {rows: [{apertura: '08:00', cierre: '24:00'}]};
+                            }
+                            if (sql.includes('INSERT INTO ssot.reservas')) {
+                                throw new Error('simulated db error');
+                            }
+                            return {rows: []};
+                        },
+                        release() {},
+                    };
+                },
+            };
+            await assert.rejects(
+                () => reservarProcedure.handler({
+                    db: failingPool,
+                    pool: failingPool,
+                    user: {id: 'u1', usuario: 'jugador_res_1', versionSesion: 'v1'},
+                    params: {
+                        club: 'palermo',
+                        cancha: 1,
+                        fecha: clock.proximo_habil,
+                        hora_inicio: '20:00',
+                        bloques: 2,
+                    },
+                }),
+                /simulated db error/,
+            );
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('cancelar_reserva authorizes titular or Club Encargado, enforces 404/403/409, and deletes Bloques, Partida, and Jugadores atomically', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+            const tokenTitular = await registerPlayer(base, 'jugador_cancela');
+            const tokenOtro = await registerPlayer(base, 'jugador_ajeno');
+            const tokenEncPalermo = await registerPlayer(base, 'enc_cancel_palermo');
+            const tokenEncHollywood = await registerPlayer(base, 'enc_cancel_hollywood');
+
+            await validatedPool.query(
+                `INSERT INTO ssot.encargados_club (club, usuario)
+                 VALUES ('palermo', 'enc_cancel_palermo'), ('hollywood', 'enc_cancel_hollywood')`,
+            );
+
+            const {rows: [clock]} = await validatedPool.query(
+                `SELECT localtimestamp::date AS hoy,
+                        (
+                            SELECT (localtimestamp::date + offset_dias)
+                            FROM generate_series(1, 14) AS offset_dias
+                            WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
+                            LIMIT 1
+                        ) AS proximo_habil`,
+            );
+
+            // 404 reserva_inexistente
+            const missing = await callProc(base, 'cancelar_reserva', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+            }, tokenTitular);
+            assert.equal(missing.status, 404);
+            assert.equal(missing.body.codigo, 'reserva_inexistente');
+
+            // Create reservation via reservar + seed Partida and 2 Jugadores via SQL.
+            const created = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+                bloques: 3,
+            }, tokenTitular);
+            assert.equal(created.status, 200);
+
+            await validatedPool.query(
+                `INSERT INTO ssot.partidas (club, cancha, fecha, hora_inicio)
+                 VALUES ('palermo', 1, $1, '19:00')`,
+                [clock.proximo_habil],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.partida_jugadores (club, cancha, fecha, hora_inicio, usuario, orden)
+                 VALUES ('palermo', 1, $1, '19:00', 'jugador_cancela', 1),
+                        ('palermo', 1, $1, '19:00', 'jugador_ajeno', 2)`,
+                [clock.proximo_habil],
+            );
+
+            // 403 no_autorizado for unrelated jugador and for Encargado of a different club.
+            const unauthOther = await callProc(base, 'cancelar_reserva', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+            }, tokenOtro);
+            assert.equal(unauthOther.status, 403);
+            assert.equal(unauthOther.body.codigo, 'no_autorizado');
+
+            const unauthOtherClubEnc = await callProc(base, 'cancelar_reserva', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+            }, tokenEncHollywood);
+            assert.equal(unauthOtherClubEnc.status, 403);
+            assert.equal(unauthOtherClubEnc.body.codigo, 'no_autorizado');
+
+            // 200 titular cancels -> deletes partida_jugadores, partidas, bloques_reservados, reservas.
+            const cancelTitular = await callProc(base, 'cancelar_reserva', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.proximo_habil,
+                hora_inicio: '19:00',
+            }, tokenTitular);
+            assert.equal(cancelTitular.status, 200);
+            assert.deepEqual(cancelTitular.body, {});
+
+            const {rows: [counts]} = await validatedPool.query(
+                `SELECT (SELECT COUNT(*)::int FROM ssot.reservas WHERE club = 'palermo' AND cancha = 1 AND fecha = $1 AND hora_inicio = '19:00') AS reservas,
+                        (SELECT COUNT(*)::int FROM ssot.bloques_reservados WHERE club = 'palermo' AND cancha = 1 AND fecha = $1 AND hora_inicio = '19:00') AS bloques,
+                        (SELECT COUNT(*)::int FROM ssot.partidas WHERE club = 'palermo' AND cancha = 1 AND fecha = $1 AND hora_inicio = '19:00') AS partidas,
+                        (SELECT COUNT(*)::int FROM ssot.partida_jugadores WHERE club = 'palermo' AND cancha = 1 AND fecha = $1 AND hora_inicio = '19:00') AS jugadores`,
+                [clock.proximo_habil],
+            );
+            assert.deepEqual(counts, {reservas: 0, bloques: 0, partidas: 0, jugadores: 0});
+
+            // Encargado of the Club can cancel another user's reservation.
+            const resOtro = await callProc(base, 'reservar', {
+                club: 'palermo',
+                cancha: 2,
+                fecha: clock.proximo_habil,
+                hora_inicio: '20:00',
+                bloques: 2,
+            }, tokenOtro);
+            assert.equal(resOtro.status, 200);
+
+            const cancelEnc = await callProc(base, 'cancelar_reserva', {
+                club: 'palermo',
+                cancha: 2,
+                fecha: clock.proximo_habil,
+                hora_inicio: '20:00',
+            }, tokenEncPalermo);
+            assert.equal(cancelEnc.status, 200);
+            assert.deepEqual(cancelEnc.body, {});
+
+            // 409 ya_empezo for started reservation (seeded today at 00:00).
+            await validatedPool.query(
+                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
+                 VALUES ('palermo', 1, $1, '00:00', 'jugador_cancela', NULL)`,
+                [clock.hoy],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
+                 VALUES ('palermo', 1, $1, '00:00', '00:00'), ('palermo', 1, $1, '00:30', '00:00')`,
+                [clock.hoy],
+            );
+
+            const cancelStarted = await callProc(base, 'cancelar_reserva', {
+                club: 'palermo',
+                cancha: 1,
+                fecha: clock.hoy,
+                hora_inicio: '00:00',
+            }, tokenTitular);
+            assert.equal(cancelStarted.status, 409);
+            assert.equal(cancelStarted.body.codigo, 'ya_empezo');
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('mis_reservas returns propias and unidas from today onward with jugadores ordered by orden', async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+            const tokenAna = await registerPlayer(base, 'jugador_mis_1');
+            await registerPlayer(base, 'jugador_mis_2');
+            await registerPlayer(base, 'jugador_mis_3');
+            await registerPlayer(base, 'jugador_mis_4');
+
+            // Empty initially.
+            const empty = await callProc(base, 'mis_reservas', {}, tokenAna);
+            assert.equal(empty.status, 200);
+            assert.deepEqual(empty.body, {propias: [], unidas: []});
+
+            const {rows: [clock]} = await validatedPool.query(
+                `SELECT localtimestamp::date AS hoy,
+                        (localtimestamp::date - 1) AS ayer,
+                        (localtimestamp::date + 1) AS manana,
+                        (localtimestamp::date + 2) AS pasado`,
+            );
+
+            // Seed past reservation & past joined partida (yesterday) -> MUST be excluded.
+            await validatedPool.query(
+                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
+                 VALUES ('hollywood', 1, $1, '18:00', 'jugador_mis_1', NULL),
+                        ('hollywood', 2, $1, '19:00', 'jugador_mis_2', NULL)`,
+                [clock.ayer],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
+                 VALUES ('hollywood', 1, $1, '18:00', '18:00'), ('hollywood', 1, $1, '18:30', '18:00'),
+                        ('hollywood', 2, $1, '19:00', '19:00'), ('hollywood', 2, $1, '19:30', '19:00')`,
+                [clock.ayer],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.partidas (club, cancha, fecha, hora_inicio)
+                 VALUES ('hollywood', 2, $1, '19:00')`,
+                [clock.ayer],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.partida_jugadores (club, cancha, fecha, hora_inicio, usuario, orden)
+                 VALUES ('hollywood', 2, $1, '19:00', 'jugador_mis_2', 1),
+                        ('hollywood', 2, $1, '19:00', 'jugador_mis_1', 2)`,
+                [clock.ayer],
+            );
+
+            // Today reservation (propia, no partida) seeded via SQL so even 00:00 today is returned.
+            await validatedPool.query(
+                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
+                 VALUES ('palermo', 1, $1, '00:00', 'jugador_mis_1', NULL)`,
+                [clock.hoy],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
+                 VALUES ('palermo', 1, $1, '00:00', '00:00'), ('palermo', 1, $1, '00:30', '00:00')`,
+                [clock.hoy],
+            );
+
+            // Future own reservation with SQL-seeded Partida and gapped orden (1, 3, 4).
+            await validatedPool.query(
+                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
+                 VALUES ('hollywood', 1, $1, '20:00', 'jugador_mis_1', NULL)`,
+                [clock.manana],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
+                 VALUES ('hollywood', 1, $1, '20:00', '20:00'),
+                        ('hollywood', 1, $1, '20:30', '20:00'),
+                        ('hollywood', 1, $1, '21:00', '20:00')`,
+                [clock.manana],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.partidas (club, cancha, fecha, hora_inicio)
+                 VALUES ('hollywood', 1, $1, '20:00')`,
+                [clock.manana],
+            );
+            // Insert out of orden order to verify SQL ORDER BY orden.
+            await validatedPool.query(
+                `INSERT INTO ssot.partida_jugadores (club, cancha, fecha, hora_inicio, usuario, orden)
+                 VALUES ('hollywood', 1, $1, '20:00', 'jugador_mis_4', 4),
+                        ('hollywood', 1, $1, '20:00', 'jugador_mis_1', 1),
+                        ('hollywood', 1, $1, '20:00', 'jugador_mis_3', 3)`,
+                [clock.manana],
+            );
+
+            // Future joined partida (owned by jugador_mis_2, joined by jugador_mis_1 at orden 3).
+            await validatedPool.query(
+                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
+                 VALUES ('olivos', 1, $1, '19:00', 'jugador_mis_2', NULL)`,
+                [clock.pasado],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
+                 VALUES ('olivos', 1, $1, '19:00', '19:00'), ('olivos', 1, $1, '19:30', '19:00')`,
+                [clock.pasado],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.partidas (club, cancha, fecha, hora_inicio)
+                 VALUES ('olivos', 1, $1, '19:00')`,
+                [clock.pasado],
+            );
+            await validatedPool.query(
+                `INSERT INTO ssot.partida_jugadores (club, cancha, fecha, hora_inicio, usuario, orden)
+                 VALUES ('olivos', 1, $1, '19:00', 'jugador_mis_1', 3),
+                        ('olivos', 1, $1, '19:00', 'jugador_mis_2', 1),
+                        ('olivos', 1, $1, '19:00', 'jugador_mis_3', 2)`,
+                [clock.pasado],
+            );
+
+            const res = await callProc(base, 'mis_reservas', {}, tokenAna);
+            assert.equal(res.status, 200);
+            assert.deepEqual(res.body, {
+                propias: [
+                    {
+                        club: 'palermo',
+                        cancha: 1,
+                        fecha: clock.hoy,
+                        hora_inicio: '00:00',
+                        bloques: 2,
+                        nombre_club: 'Pádel Palermo',
+                        nombre_cancha: 'Cancha 1',
+                        partida: null,
+                    },
+                    {
+                        club: 'hollywood',
+                        cancha: 1,
+                        fecha: clock.manana,
+                        hora_inicio: '20:00',
+                        bloques: 3,
+                        nombre_club: 'Hollywood Pádel',
+                        nombre_cancha: 'Cancha Central',
+                        partida: {
+                            jugadores: ['jugador_mis_1', 'jugador_mis_3', 'jugador_mis_4'],
+                        },
+                    },
+                ],
+                unidas: [
+                    {
+                        club: 'olivos',
+                        cancha: 1,
+                        fecha: clock.pasado,
+                        hora_inicio: '19:00',
+                        bloques: 2,
+                        nombre_club: 'Olivos Pádel Club',
+                        nombre_cancha: 'Cancha 1',
+                        creador: 'jugador_mis_2',
+                        jugadores: ['jugador_mis_2', 'jugador_mis_3', 'jugador_mis_1'],
+                    },
+                ],
+            });
         } finally {
             await started.close();
         }

@@ -435,6 +435,9 @@ export function createClubesTab(options: ClubesTabOptions = {}): TabDefinition {
                             btn.textContent = bloque.hora;
                             if (canStart) {
                                 btn.addEventListener('click', () => {
+                                    const freeCanchas = detail.canchas
+                                        .filter(other => computeValidStarts(other.bloques, selectedBlocks).includes(bloque.hora))
+                                        .map(other => ({cancha: other.cancha, nombre: other.nombre}));
                                     const selection: FreeBlockSelection = {
                                         club: detail.club,
                                         nombreClub: detail.nombre,
@@ -443,6 +446,7 @@ export function createClubesTab(options: ClubesTabOptions = {}): TabDefinition {
                                         fecha: activeFecha,
                                         horaInicio: bloque.hora,
                                         bloques: selectedBlocks,
+                                        ...(freeCanchas.length > 1 ? {freeCanchas} : {}),
                                     };
                                     if (selectHandler) {
                                         selectHandler(selection);

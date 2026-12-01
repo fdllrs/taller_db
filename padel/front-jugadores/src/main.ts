@@ -1,13 +1,22 @@
 import {ApiRequestError, createApiClient, type ApiClient, type AuthSession} from './api.js';
 import {renderAuthView} from './auth.js';
+import {openBookingSheet, type BookingSheetController} from './booking-sheet.js';
 import {createNavWidget, type NavWidgetOptions} from './nav.js';
-import {createTabRegistry, type FreeBlockSelection, type TabCleanup, type TabRegistry} from './tabs.js';
+import {
+    createTabRegistry,
+    type FreeBlockSelection,
+    type ReservationKeyHook,
+    type TabCleanup,
+    type TabRegistry,
+} from './tabs.js';
 import {formatUrlSearch, parseUrlState, tabHref, TABS, type PlayerUrlState} from './url-state.js';
 
 export type PlayersAppOptions = {
     readonly api?: ApiClient;
     readonly tabs?: Partial<TabRegistry>;
     readonly onSelectFreeBlock?: (selection: FreeBlockSelection) => void;
+    readonly onOpenPartida?: (reserva: ReservationKeyHook) => Promise<void> | void;
+    readonly onLeavePartida?: (partida: ReservationKeyHook) => Promise<void> | void;
 };
 
 export type PlayersAppController = {
@@ -20,6 +29,7 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
     let urlState: PlayerUrlState = parseUrlState(window.location.search);
     let draftUsername = '';
     let activeCleanup: TabCleanup | null = null;
+    let activeSheet: BookingSheetController | null = null;
 
     const api = options.api ?? createApiClient({
         onSessionExpired: () => {
@@ -28,6 +38,11 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
     });
 
     function runCleanup(): void {
+        if (activeSheet !== null) {
+            const sheet = activeSheet;
+            activeSheet = null;
+            sheet.close();
+        }
         if (activeCleanup !== null) {
             const fn = activeCleanup;
             activeCleanup = null;
@@ -138,6 +153,24 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
         page.className = 'page';
         page.dataset['tabPanel'] = urlState.tab;
 
+        const overlayHost = document.createElement('div');
+        overlayHost.dataset['overlayHost'] = '';
+
+        const handleSelectFreeBlock = options.onSelectFreeBlock ?? ((selection: FreeBlockSelection) => {
+            activeSheet?.close();
+            activeSheet = openBookingSheet(overlayHost, {
+                api,
+                request: selection,
+                ...(options.onOpenPartida !== undefined ? {onOpenPartida: options.onOpenPartida} : {}),
+                onClose: result => {
+                    activeSheet = null;
+                    if (result.reserved) {
+                        navigate(tabHref('partidas'));
+                    }
+                },
+            });
+        });
+
         const currentTab = tabs[urlState.tab];
         const cleanup = currentTab.render(page, {
             api,
@@ -145,7 +178,9 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
             urlState,
             navigate,
             createNav: createAppNav,
-            ...(options.onSelectFreeBlock !== undefined ? {onSelectFreeBlock: options.onSelectFreeBlock} : {}),
+            onSelectFreeBlock: handleSelectFreeBlock,
+            ...(options.onOpenPartida !== undefined ? {onOpenPartida: options.onOpenPartida} : {}),
+            ...(options.onLeavePartida !== undefined ? {onLeavePartida: options.onLeavePartida} : {}),
         });
         if (typeof cleanup === 'function') {
             activeCleanup = cleanup;
@@ -168,7 +203,7 @@ export function createPlayersApp(root: HTMLElement, options: PlayersAppOptions =
             }));
         }
 
-        app.append(header, scroll, nav);
+        app.append(header, scroll, nav, overlayHost);
         root.append(app);
     }
 

@@ -21,13 +21,17 @@ import {
 import {
     computeValidStarts,
     dateRange,
+    formatDuracion,
     formatFechaCorta,
     formatFechaLarga,
     formatFechaTile,
     formatHorario,
     formatRango,
+    playerInitials,
 } from '../front-jugadores/dist/format.js';
 import {createClubesTab} from '../front-jugadores/dist/clubes.js';
+import {openBookingSheet} from '../front-jugadores/dist/booking-sheet.js';
+import {createMisReservasTab} from '../front-jugadores/dist/mis-reservas.js';
 import {parseUrlState as parseState} from '../front-jugadores/dist/url-state.js';
 
 function withFakeDom(run) {
@@ -480,6 +484,15 @@ test('date and block helpers format dates as dates, cross month/year boundaries,
     assert.deepEqual(computeValidStarts(blocks, 2), ['18:00', '18:30', '20:00']);
     assert.deepEqual(computeValidStarts(blocks, 3), ['18:00']);
     assert.deepEqual(computeValidStarts(blocks, 4), []);
+
+    assert.equal(formatDuracion(2), '1 h');
+    assert.equal(formatDuracion(3), '1 h 30');
+    assert.equal(formatDuracion(4), '2 h');
+    assert.equal(formatDuracion(5), '150 min');
+
+    assert.equal(playerInitials('ana'), 'AN');
+    assert.equal(playerInitials('juan_perez'), 'JP');
+    assert.equal(playerInitials('maria.gomez'), 'MG');
 });
 
 test('createClubesTab renders locality selector, club list, and club blocks with nav widgets and onSelectFreeBlock hook', async () => {
@@ -727,4 +740,352 @@ test('createClubesTab renders locality selector, club list, and club blocks with
             else globalThis.document = previousDocument;
         }
     })();
+});
+
+function createRichFakeDom() {
+    function makeNode(tagName) {
+        const attrs = new Map();
+        const classes = new Set();
+        const listeners = new Map();
+        const children = [];
+        const syncClassAttr = () => {
+            if (classes.size === 0) attrs.delete('class');
+            else attrs.set('class', [...classes].join(' '));
+        };
+        const dataset = new Proxy({}, {
+            get(_target, prop) {
+                if (typeof prop !== 'string') return undefined;
+                return attrs.get('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()));
+            },
+            set(_target, prop, value) {
+                if (typeof prop !== 'string') return false;
+                attrs.set('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()), String(value));
+                return true;
+            },
+            deleteProperty(_target, prop) {
+                if (typeof prop !== 'string') return false;
+                attrs.delete('data-' + prop.replace(/[A-Z]/g, ch => '-' + ch.toLowerCase()));
+                return true;
+            },
+        });
+        const node = {
+            tagName: tagName.toUpperCase(),
+            dataset,
+            children,
+            textContent: '',
+            value: '',
+            disabled: false,
+            hidden: false,
+            type: '',
+            selected: false,
+            classList: {
+                add(...names) { for (const n of names) if (n) classes.add(n); syncClassAttr(); },
+                remove(...names) { for (const n of names) classes.delete(n); syncClassAttr(); },
+                toggle(n, force) {
+                    const active = force === undefined ? !classes.has(n) : force;
+                    if (active) classes.add(n);
+                    else classes.delete(n);
+                    syncClassAttr();
+                    return active;
+                },
+                contains(n) { return classes.has(n); },
+            },
+            get className() { return attrs.get('class') ?? ''; },
+            set className(v) {
+                classes.clear();
+                for (const p of String(v).split(/\s+/).filter(Boolean)) classes.add(p);
+                syncClassAttr();
+            },
+            get href() { return attrs.get('href') ?? ''; },
+            set href(v) { attrs.set('href', String(v)); },
+            get title() { return attrs.get('title') ?? ''; },
+            set title(v) { attrs.set('title', String(v)); },
+            get target() { return attrs.get('target') ?? ''; },
+            set target(v) { attrs.set('target', String(v)); },
+            setAttribute(name, v) {
+                attrs.set(name, String(v));
+                if (name === 'class') {
+                    classes.clear();
+                    for (const p of String(v).split(/\s+/).filter(Boolean)) classes.add(p);
+                }
+            },
+            getAttribute(name) { return attrs.has(name) ? attrs.get(name) : null; },
+            hasAttribute(name) { return attrs.has(name); },
+            removeAttribute(name) { attrs.delete(name); },
+            append(...items) {
+                for (const item of items) {
+                    children.push(typeof item === 'string' ? {tagName: '#TEXT', textContent: item, children: []} : item);
+                }
+            },
+            replaceChildren(...items) {
+                children.length = 0;
+                node.append(...items);
+            },
+            addEventListener(type, fn) {
+                const list = listeners.get(type) ?? [];
+                list.push(fn);
+                listeners.set(type, list);
+            },
+            dispatch(type, init = {}) {
+                const event = {
+                    type,
+                    target: node,
+                    button: 0,
+                    ctrlKey: false,
+                    metaKey: false,
+                    shiftKey: false,
+                    altKey: false,
+                    defaultPrevented: false,
+                    preventDefault() { this.defaultPrevented = true; },
+                    ...init,
+                };
+                for (const fn of listeners.get(type) ?? []) fn(event);
+                return event;
+            },
+            findAll(pred) {
+                const out = [];
+                const walk = cur => {
+                    if (pred(cur)) out.push(cur);
+                    for (const ch of cur.children ?? []) walk(ch);
+                };
+                walk(node);
+                return out;
+            },
+            textAll() {
+                if (node.children.length === 0) return node.textContent;
+                return node.children.map(c => c.textAll ? c.textAll() : c.textContent).join(' ');
+            },
+        };
+        return node;
+    }
+    const docListeners = new Map();
+    const doc = {
+        createElement(tag) { return makeNode(tag); },
+        addEventListener(type, fn) {
+            const list = docListeners.get(type) ?? [];
+            list.push(fn);
+            docListeners.set(type, list);
+        },
+        removeEventListener(type, fn) {
+            const list = docListeners.get(type) ?? [];
+            docListeners.set(type, list.filter(f => f !== fn));
+        },
+        dispatch(type, init = {}) {
+            for (const fn of docListeners.get(type) ?? []) fn(init);
+        },
+    };
+    return {makeNode, doc};
+}
+
+test('openBookingSheet supports court switching, error display, reservar confirmation, and #26 onOpenPartida hook', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const previousDocument = globalThis.document;
+    const {makeNode, doc} = createRichFakeDom();
+    globalThis.document = doc;
+    try {
+        const overlay = makeNode('div');
+        const calls = [];
+        const closed = [];
+        const reservedEvents = [];
+        let failOnce = true;
+        const mockApi = {
+            getSession: () => ({token: 't', expiresIn: 3600, user: {id: 'u1', usuario: 'ana'}}),
+            getUser: () => ({id: 'u1', usuario: 'ana'}),
+            isAuthenticated: () => true,
+            clearSession: () => {},
+            register: async () => { throw new Error('unused'); },
+            login: async () => { throw new Error('unused'); },
+            logout: async () => {},
+            getReservationWindow: async () => ({desde: '2026-11-30', hasta: '2026-12-14'}),
+            async callProcedure(name, params) {
+                calls.push([name, params]);
+                if (failOnce) {
+                    failOnce = false;
+                    throw new ApiRequestError(409, 'Ese horario ya está ocupado.', 'horario_ocupado');
+                }
+                return {
+                    club: params.club,
+                    cancha: params.cancha,
+                    fecha: params.fecha,
+                    hora_inicio: params.hora_inicio,
+                };
+            },
+        };
+
+        const openedPartidas = [];
+        openBookingSheet(overlay, {
+            api: mockApi,
+            request: {
+                club: 'palermo',
+                nombreClub: 'Pádel Palermo',
+                cancha: 1,
+                nombreCancha: 'Cancha 1',
+                fecha: '2026-12-01',
+                horaInicio: '19:00',
+                bloques: 3,
+                freeCanchas: [
+                    {cancha: 1, nombre: 'Cancha 1'},
+                    {cancha: 2, nombre: 'Cancha 2'},
+                ],
+            },
+            onReserved: r => reservedEvents.push(r),
+            onOpenPartida: async r => { openedPartidas.push(r); },
+            onClose: res => closed.push(res),
+        });
+
+        // Switch court to Cancha 2
+        const c2Btn = overlay.findAll(n => n.dataset?.sheetCancha === '2')[0];
+        assert.ok(c2Btn);
+        c2Btn.dispatch('click');
+        assert.equal(overlay.findAll(n => n.dataset?.sheetCancha === '2')[0].classList.contains('on'), true);
+
+        // First submit fails -> shows verbatim backend error
+        overlay.findAll(n => n.dataset?.sheetConfirm !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+        const errEl = overlay.findAll(n => n.dataset?.sheetError !== undefined)[0];
+        assert.equal(errEl.hidden, false);
+        assert.equal(errEl.textContent, 'Ese horario ya está ocupado.');
+        assert.equal(closed.length, 0);
+
+        // Second submit succeeds -> Reserva confirmada with Abrir Partida hook
+        overlay.findAll(n => n.dataset?.sheetConfirm !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+        assert.deepEqual(calls[1], ['reservar', {
+            club: 'palermo',
+            cancha: 2,
+            fecha: '2026-12-01',
+            hora_inicio: '19:00',
+            bloques: 3,
+        }]);
+        assert.equal(reservedEvents.length, 1);
+        assert.equal(reservedEvents[0].cancha, 2);
+        assert.equal(overlay.findAll(n => n.dataset?.bookingSheet === 'hecha').length, 1);
+
+        // Trigger #26 Abrir Partida hook -> transitions to Partida abierta
+        overlay.findAll(n => n.dataset?.sheetOpenPartida !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+        assert.equal(openedPartidas.length, 1);
+        assert.equal(overlay.findAll(n => n.dataset?.bookingSheet === 'partida').length, 1);
+
+        // Click Listo -> closes sheet and reports reserved + openedPartida
+        overlay.findAll(n => n.dataset?.sheetDone !== undefined)[0].dispatch('click');
+        assert.deepEqual(closed, [{reserved: true, openedPartida: true}]);
+        assert.equal(overlay.children.length, 0);
+    } finally {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    }
+});
+
+test('createMisReservasTab renders propias and unidas, handles 2-step cancel confirmation, and exposes #26 hooks', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const previousDocument = globalThis.document;
+    const {makeNode, doc} = createRichFakeDom();
+    globalThis.document = doc;
+    try {
+        const container = makeNode('div');
+        const calls = [];
+        const opened = [];
+        const left = [];
+        let propias = [
+            {
+                club: 'palermo',
+                cancha: 1,
+                fecha: '2026-11-30',
+                hora_inicio: '20:00',
+                bloques: 2,
+                nombre_club: 'Pádel Palermo',
+                nombre_cancha: 'Cancha 1',
+                partida: null,
+            },
+            {
+                club: 'hollywood',
+                cancha: 2,
+                fecha: '2026-12-01',
+                hora_inicio: '19:00',
+                bloques: 3,
+                nombre_club: 'Hollywood Pádel',
+                nombre_cancha: 'Cancha Techo',
+                partida: {jugadores: ['ana', 'bruno']},
+            },
+        ];
+        const unidas = [
+            {
+                club: 'olivos',
+                cancha: 1,
+                fecha: '2026-12-03',
+                hora_inicio: '21:00',
+                bloques: 2,
+                nombre_club: 'Olivos Pádel Club',
+                nombre_cancha: 'Cancha 1',
+                creador: 'carla',
+                jugadores: ['carla', 'ana', 'diego'],
+            },
+        ];
+        const mockApi = {
+            getSession: () => ({token: 't', expiresIn: 3600, user: {id: 'u1', usuario: 'ana'}}),
+            getUser: () => ({id: 'u1', usuario: 'ana'}),
+            isAuthenticated: () => true,
+            clearSession: () => {},
+            register: async () => { throw new Error('unused'); },
+            login: async () => { throw new Error('unused'); },
+            logout: async () => {},
+            getReservationWindow: async () => ({desde: '2026-11-30', hasta: '2026-12-14'}),
+            async callProcedure(name, params) {
+                calls.push([name, params]);
+                if (name === 'mis_reservas') return {propias, unidas};
+                if (name === 'cancelar_reserva') {
+                    propias = propias.filter(r => !(r.club === params.club && r.cancha === params.cancha && r.fecha === params.fecha && r.hora_inicio === params.hora_inicio));
+                    return {};
+                }
+                throw new Error(`Unexpected procedure ${name}`);
+            },
+        };
+
+        const tab = createMisReservasTab({
+            onOpenPartida: async r => { opened.push(r); },
+            onLeavePartida: async p => { left.push(p); },
+        });
+        const cleanup = tab.render(container, {
+            api: mockApi,
+            user: {id: 'u1', usuario: 'ana'},
+            urlState: parseState('?tab=mis-reservas'),
+            navigate: () => {},
+            createNav: () => makeNode('a'),
+        });
+        await flush();
+        await flush();
+
+        assert.equal(container.findAll(n => n.dataset?.reservaPropia !== undefined).length, 2);
+        assert.equal(container.findAll(n => n.dataset?.partidaUnida !== undefined).length, 1);
+
+        // Abrir Partida hook on reservation without partida
+        container.findAll(n => n.dataset?.abrirPartida !== undefined)[0].dispatch('click');
+        await flush();
+        assert.equal(opened.length, 1);
+        assert.equal(opened[0].club, 'palermo');
+
+        // Salir hook on joined partida
+        container.findAll(n => n.dataset?.salirPartida !== undefined)[0].dispatch('click');
+        await flush();
+        assert.equal(left.length, 1);
+        assert.equal(left[0].club, 'olivos');
+
+        // 2-step Cancelar Reserva on second reservation (with partida)
+        container.findAll(n => n.dataset?.cancelarPedir !== undefined)[1].dispatch('click');
+        assert.equal(container.findAll(n => n.dataset?.cancelarAviso !== undefined).length, 1);
+        container.findAll(n => n.dataset?.cancelarConfirmar !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+
+        assert.ok(calls.some(([name, p]) => name === 'cancelar_reserva' && p.club === 'hollywood' && p.cancha === 2));
+        assert.equal(container.findAll(n => n.dataset?.reservaPropia !== undefined).length, 1);
+        cleanup?.();
+    } finally {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    }
 });

@@ -1,6 +1,11 @@
 import {defineRecord} from 'system-definition';
 import {padelContext} from '../system.js';
-import {defineProcedure, procedureError} from './framework.js';
+import {
+    blockIndexToTime,
+    defineProcedure,
+    procedureError,
+    timeToBlockIndex,
+} from './framework.js';
 
 export type BloqueEstado = {
     readonly hora: string;
@@ -29,18 +34,6 @@ export const verClubParams = defineRecord(padelContext, {
     club: {type: 'text', nullable: false},
     fecha: {type: 'fecha', nullable: false},
 });
-
-function timeToBlockIndex(hora: string): number {
-    const hour = Number(hora.slice(0, 2));
-    const minute = Number(hora.slice(3, 5));
-    return hour * 2 + (minute === 30 ? 1 : 0);
-}
-
-function blockIndexToTime(index: number): string {
-    const hour = Math.floor(index / 2);
-    const minute = index % 2 === 0 ? '00' : '30';
-    return `${String(hour).padStart(2, '0')}:${minute}`;
-}
 
 export const verClubProcedure = defineProcedure({
     name: 'ver_club',

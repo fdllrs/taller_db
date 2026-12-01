@@ -32,6 +32,8 @@ import {
 import {createClubesTab} from '../front-jugadores/dist/clubes.js';
 import {openBookingSheet} from '../front-jugadores/dist/booking-sheet.js';
 import {createMisReservasTab} from '../front-jugadores/dist/mis-reservas.js';
+import {createPartidasTab} from '../front-jugadores/dist/partidas.js';
+import {createPlayersApp} from '../front-jugadores/dist/main.js';
 import {parseUrlState as parseState} from '../front-jugadores/dist/url-state.js';
 
 function withFakeDom(run) {
@@ -1087,5 +1089,288 @@ test('createMisReservasTab renders propias and unidas, handles 2-step cancel con
     } finally {
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
+    }
+});
+
+test('createPartidasTab renders locality selector, day filter, Partida cards with context actions, and renderTopSlot', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const previousDocument = globalThis.document;
+    const {makeNode, doc} = createRichFakeDom();
+    globalThis.document = doc;
+    try {
+        const container = makeNode('div');
+        const calls = [];
+        const navigated = [];
+        let failNextUnirse = false;
+
+        let partidas = [
+            {
+                club: 'palermo',
+                cancha: 1,
+                fecha: '2026-11-30',
+                hora_inicio: '20:00',
+                bloques: 2,
+                nombre_club: 'Pádel Palermo',
+                nombre_cancha: 'Cancha 1',
+                jugadores: ['ana', 'bruno'],
+            },
+            {
+                club: 'hollywood',
+                cancha: 2,
+                fecha: '2026-12-01',
+                hora_inicio: '19:00',
+                bloques: 3,
+                nombre_club: 'Hollywood Pádel',
+                nombre_cancha: 'Cancha Techo',
+                jugadores: ['carla', 'ana'],
+            },
+            {
+                club: 'palermo',
+                cancha: 2,
+                fecha: '2026-12-02',
+                hora_inicio: '21:00',
+                bloques: 2,
+                nombre_club: 'Pádel Palermo',
+                nombre_cancha: 'Cancha 2',
+                jugadores: ['diego'],
+            },
+        ];
+
+        const mockApi = {
+            getSession: () => ({token: 't', expiresIn: 3600, user: {id: 'u1', usuario: 'ana'}}),
+            getUser: () => ({id: 'u1', usuario: 'ana'}),
+            isAuthenticated: () => true,
+            clearSession: () => {},
+            register: async () => { throw new Error('unused'); },
+            login: async () => { throw new Error('unused'); },
+            logout: async () => {},
+            getReservationWindow: async () => ({desde: '2026-11-30', hasta: '2026-12-14'}),
+            async callProcedure(name, params) {
+                calls.push([name, params]);
+                if (name === 'listar_localidades') {
+                    return [
+                        {provincia: 'caba', nombre_provincia: 'CABA', localidad: 'palermo', nombre: 'Palermo'},
+                        {provincia: 'pba', nombre_provincia: 'PBA', localidad: 'vicente_lopez', nombre: 'Vicente López'},
+                    ];
+                }
+                if (name === 'listar_partidas_abiertas') {
+                    return params.fecha
+                        ? partidas.filter(p => p.fecha === params.fecha)
+                        : partidas;
+                }
+                if (name === 'unirse') {
+                    if (failNextUnirse) {
+                        failNextUnirse = false;
+                        throw new ApiRequestError(409, 'Esa Partida ya tiene 4 Jugadores.', 'partida_llena');
+                    }
+                    partidas = partidas.map(p => (
+                        p.club === params.club && p.cancha === params.cancha && p.fecha === params.fecha && p.hora_inicio === params.hora_inicio
+                            ? {...p, jugadores: [...p.jugadores, 'ana']}
+                            : p
+                    ));
+                    return {};
+                }
+                if (name === 'salir') {
+                    partidas = partidas.map(p => (
+                        p.club === params.club && p.cancha === params.cancha && p.fecha === params.fecha && p.hora_inicio === params.hora_inicio
+                            ? {...p, jugadores: p.jugadores.filter(j => j !== 'ana')}
+                            : p
+                    ));
+                    return {};
+                }
+                throw new Error(`Unexpected procedure ${name}`);
+            },
+        };
+
+        const tab = createPartidasTab({
+            renderTopSlot: top => {
+                const cta = doc.createElement('button');
+                cta.dataset.customCta = '1';
+                cta.textContent = 'Reservar una Cancha';
+                top.append(cta);
+            },
+        });
+
+        const makeContext = search => ({
+            api: mockApi,
+            user: {id: 'u1', usuario: 'ana'},
+            urlState: parseState(search),
+            navigate: href => navigated.push(href),
+            createNav: opts => {
+                const a = doc.createElement('a');
+                a.href = opts.href;
+                if (opts.className) a.className = opts.className;
+                if (opts.active) a.setAttribute('aria-current', 'page');
+                if (opts.dataset) {
+                    for (const [k, v] of Object.entries(opts.dataset)) a.dataset[k] = v;
+                }
+                if (opts.content) a.append(...opts.content);
+                else a.textContent = opts.label;
+                a.addEventListener('click', ev => {
+                    ev.preventDefault();
+                    opts.onNavigate(opts.href);
+                });
+                return a;
+            },
+        });
+
+        const cleanup = tab.render(container, makeContext('?tab=partidas'));
+        await flush();
+        await flush();
+
+        // Top slot + <h1>Partidas</h1> + locality selector + Todas + 15 window days + 3 cards
+        assert.equal(container.findAll(n => n.tagName === 'H1')[0]?.textContent, 'Partidas');
+        assert.equal(container.findAll(n => n.dataset?.customCta === '1').length, 1);
+        assert.equal(container.findAll(n => n.dataset?.partidasLocalidad !== undefined).length, 1);
+        assert.equal(container.findAll(n => n.dataset?.partidasDate !== undefined).length, 16);
+        assert.equal(container.findAll(n => n.dataset?.partidasDate === 'todas')[0].getAttribute('aria-current'), 'page');
+        assert.equal(container.findAll(n => n.dataset?.partidaCard !== undefined).length, 3);
+
+        // Card 1: ana is creator -> Sos el creador (no unirse/salir buttons)
+        const cards = container.findAll(n => n.dataset?.partidaCard !== undefined);
+        assert.equal(cards[0].findAll(n => n.dataset?.partidaEstado === 'creador')[0]?.textContent, 'Sos el creador');
+        assert.equal(cards[0].findAll(n => n.dataset?.partidaUnirse !== undefined).length, 0);
+
+        // Card 2: ana is joined -> Estás anotado + Salir
+        assert.equal(cards[1].findAll(n => n.dataset?.partidaEstado === 'anotado')[0]?.textContent, 'Estás anotado');
+        assert.equal(cards[1].findAll(n => n.dataset?.partidaSalir !== undefined).length, 1);
+
+        // Card 3: ana not joined -> Unirme
+        const unirseBtn = cards[2].findAll(n => n.dataset?.partidaUnirse !== undefined)[0];
+        assert.ok(unirseBtn);
+
+        // Error on unirse renders inline verbatim error on the card
+        failNextUnirse = true;
+        unirseBtn.dispatch('click');
+        await flush();
+        await flush();
+        assert.equal(
+            container.findAll(n => n.dataset?.partidaError !== undefined)[0]?.textContent,
+            'Esa Partida ya tiene 4 Jugadores.',
+        );
+
+        // Successful unirse reloads list and switches Card 3 to Estás anotado + Salir
+        container.findAll(n => n.dataset?.partidaUnirse !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+        assert.ok(calls.some(([n, p]) => n === 'unirse' && p.club === 'palermo' && p.cancha === 2));
+        const updatedCard3 = container.findAll(n => n.dataset?.partidaCard !== undefined)[2];
+        assert.equal(updatedCard3.findAll(n => n.dataset?.partidaEstado === 'anotado').length, 1);
+
+        // Salir on Card 2 reloads list and switches Card 2 to Unirme
+        container.findAll(n => n.dataset?.partidaSalir !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+        assert.ok(calls.some(([n, p]) => n === 'salir' && p.club === 'hollywood'));
+        const updatedCard2 = container.findAll(n => n.dataset?.partidaCard !== undefined)[1];
+        assert.equal(updatedCard2.findAll(n => n.dataset?.partidaUnirse !== undefined).length, 1);
+
+        // Changing locality updates URL state
+        const select = container.findAll(n => n.dataset?.partidasLocalidad !== undefined)[0];
+        select.value = 'pba\u0000vicente_lopez';
+        select.dispatch('change');
+        assert.deepEqual(navigated, ['?tab=partidas&provincia=pba&localidad=vicente_lopez']);
+
+        // Day filter renders only matching date when ?fecha is set in URL
+        cleanup?.();
+        const filteredCleanup = tab.render(container, makeContext('?tab=partidas&provincia=caba&localidad=palermo&fecha=2026-12-01'));
+        await flush();
+        await flush();
+        assert.equal(container.findAll(n => n.dataset?.partidasDate === '2026-12-01')[0].getAttribute('aria-current'), 'page');
+        assert.equal(container.findAll(n => n.dataset?.partidaCard !== undefined).length, 1);
+        filteredCleanup?.();
+    } finally {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+    }
+});
+
+test('createPlayersApp wires default #26 onOpenPartida and onLeavePartida hooks to abrir_partida and salir', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const previousDocument = globalThis.document;
+    const previousWindow = globalThis.window;
+    const {makeNode, doc} = createRichFakeDom();
+    globalThis.document = doc;
+    let currentSearch = '?tab=mis-reservas';
+    globalThis.window = {
+        location: {
+            get search() { return currentSearch; },
+            href: 'http://127.0.0.1/jugadores?tab=mis-reservas',
+        },
+        history: {
+            replaceState(_s, _t, url) { currentSearch = String(url).replace(/^[^?]*/, ''); },
+            pushState(_s, _t, url) { currentSearch = String(url).replace(/^[^?]*/, ''); },
+        },
+        addEventListener() {},
+        removeEventListener() {},
+    };
+    try {
+        const root = makeNode('div');
+        const calls = [];
+        let opened = false;
+        let left = false;
+        const mockApi = {
+            getSession: () => ({token: 't', expiresIn: 3600, user: {id: 'u1', usuario: 'ana'}}),
+            getUser: () => ({id: 'u1', usuario: 'ana'}),
+            isAuthenticated: () => true,
+            clearSession: () => {},
+            register: async () => { throw new Error('unused'); },
+            login: async () => { throw new Error('unused'); },
+            logout: async () => {},
+            getReservationWindow: async () => ({desde: '2026-11-30', hasta: '2026-12-14'}),
+            async callProcedure(name, params) {
+                calls.push([name, params]);
+                if (name === 'mis_reservas') {
+                    return {
+                        propias: [{
+                            club: 'palermo',
+                            cancha: 1,
+                            fecha: '2026-12-01',
+                            hora_inicio: '19:00',
+                            bloques: 2,
+                            nombre_club: 'Pádel Palermo',
+                            nombre_cancha: 'Cancha 1',
+                            partida: opened ? {jugadores: ['ana']} : null,
+                        }],
+                        unidas: left ? [] : [{
+                            club: 'hollywood',
+                            cancha: 1,
+                            fecha: '2026-12-02',
+                            hora_inicio: '20:00',
+                            bloques: 2,
+                            nombre_club: 'Hollywood Pádel',
+                            nombre_cancha: 'Cancha Central',
+                            creador: 'bruno',
+                            jugadores: ['bruno', 'ana'],
+                        }],
+                    };
+                }
+                if (name === 'abrir_partida') { opened = true; return {}; }
+                if (name === 'salir') { left = true; return {}; }
+                throw new Error(`Unexpected procedure ${name}`);
+            },
+        };
+
+        const app = createPlayersApp(root, {api: mockApi});
+        await flush();
+        await flush();
+
+        // Default wiring exposes Abrir Partida and Salir in Mis reservas
+        root.findAll(n => n.dataset?.abrirPartida !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+        assert.ok(calls.some(([n, p]) => n === 'abrir_partida' && p.club === 'palermo' && p.cancha === 1));
+
+        root.findAll(n => n.dataset?.salirPartida !== undefined)[0].dispatch('click');
+        await flush();
+        await flush();
+        assert.ok(calls.some(([n, p]) => n === 'salir' && p.club === 'hollywood' && p.cancha === 1));
+
+        app.destroy();
+    } finally {
+        if (previousDocument === undefined) delete globalThis.document;
+        else globalThis.document = previousDocument;
+        if (previousWindow === undefined) delete globalThis.window;
+        else globalThis.window = previousWindow;
     }
 });

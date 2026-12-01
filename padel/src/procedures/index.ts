@@ -2,11 +2,15 @@ import type {Express} from 'express';
 import type {Pool} from 'pg';
 import type {Authentication} from 'ssot2026';
 import {registerProcedures, type AnyProcedureDefinition} from './framework.js';
+import {abrirPartidaProcedure} from './abrir-partida.js';
 import {cancelarReservaProcedure} from './cancelar-reserva.js';
 import {listarClubesProcedure} from './listar-clubes.js';
 import {listarLocalidadesProcedure} from './listar-localidades.js';
+import {listarPartidasAbiertasProcedure} from './listar-partidas-abiertas.js';
 import {misReservasProcedure} from './mis-reservas.js';
 import {reservarProcedure} from './reservar.js';
+import {salirProcedure} from './salir.js';
+import {unirseProcedure} from './unirse.js';
 import {verClubProcedure} from './ver-club.js';
 
 export {
@@ -26,6 +30,10 @@ export {
     type ProcedureParamsDef,
 } from './framework.js';
 export {
+    abrirPartidaParams,
+    abrirPartidaProcedure,
+} from './abrir-partida.js';
+export {
     cancelarReservaParams,
     cancelarReservaProcedure,
 } from './cancelar-reserva.js';
@@ -42,6 +50,11 @@ export {
     type LocalidadConClubes,
 } from './listar-localidades.js';
 export {
+    listarPartidasAbiertasParams,
+    listarPartidasAbiertasProcedure,
+    type PartidaAbierta,
+} from './listar-partidas-abiertas.js';
+export {
     misReservasParams,
     misReservasProcedure,
     type MisReservasPartida,
@@ -54,6 +67,14 @@ export {
     reservarProcedure,
     type ReservaClave,
 } from './reservar.js';
+export {
+    salirParams,
+    salirProcedure,
+} from './salir.js';
+export {
+    unirseParams,
+    unirseProcedure,
+} from './unirse.js';
 export {
     verClubParams,
     verClubProcedure,
@@ -70,6 +91,10 @@ export const padelProcedures: readonly AnyProcedureDefinition[] = [
     reservarProcedure as AnyProcedureDefinition,
     cancelarReservaProcedure as AnyProcedureDefinition,
     misReservasProcedure as AnyProcedureDefinition,
+    abrirPartidaProcedure as AnyProcedureDefinition,
+    listarPartidasAbiertasProcedure as AnyProcedureDefinition,
+    unirseProcedure as AnyProcedureDefinition,
+    salirProcedure as AnyProcedureDefinition,
 ];
 
 export function registerProcedureApi(app: Express, pool: Pool, auth: Authentication): void {

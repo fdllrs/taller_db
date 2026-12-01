@@ -104,9 +104,14 @@ export {
     type ReservaPropia,
 } from './mis-reservas.js';
 export {
+    assertReservaScheduleValid,
+    deleteReservaCascade,
+    insertReservaWithBlocks,
+    type ReservaClave,
+} from './reserva-helpers.js';
+export {
     reservarParams,
     reservarProcedure,
-    type ReservaClave,
 } from './reservar.js';
 export {
     salirParams,

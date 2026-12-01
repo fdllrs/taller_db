@@ -1,9 +1,9 @@
 import {createAgendaEditHooks} from './agenda-edit.js';
 import {createAgendaView, type AgendaInteractionHooks} from './agenda.js';
-import {ApiRequestError, createApiClient, type ApiClient, type ArgentinaClock, type AuthSession} from './api.js';
+import {ApiRequestError, createApiClient, type ApiClient, type AuthSession, type ReservationWindow} from './api.js';
 import {renderAuthView} from './auth.js';
 import {createConfigView} from './config-view.js';
-import {createNavWidget, type NavWidgetOptions} from './nav.js';
+import {createNavWidget, type NavWidgetOptions} from '../../front-shared/dist/nav.js';
 import {formatUrlSearch, parseUrlState, vistaHref, type ClubUrlState} from './url-state.js';
 import {
     createViewRegistry,
@@ -27,13 +27,13 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
     let draftUsername = '';
     let activeCleanup: ViewCleanup | null = null;
     let cachedClubs: readonly ClubEncargado[] | null = null;
-    let cachedClock: ArgentinaClock | null = null;
+    let cachedWindow: ReservationWindow | null = null;
     let loadController: AbortController | null = null;
 
     const api = options.api ?? createApiClient({
         onSessionExpired: () => {
             cachedClubs = null;
-            cachedClock = null;
+            cachedWindow = null;
             render();
         },
     });
@@ -83,7 +83,7 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
     function handleAuthenticated(session: AuthSession): void {
         draftUsername = session.user.usuario;
         cachedClubs = null;
-        cachedClock = null;
+        cachedWindow = null;
         render();
     }
 
@@ -163,7 +163,7 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
                 })
                 .finally(() => {
                     cachedClubs = null;
-                    cachedClock = null;
+                    cachedWindow = null;
                     render();
                 });
         });
@@ -173,7 +173,7 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
         return topbar;
     }
 
-    function renderAuthenticated(clubs: readonly ClubEncargado[], clock: ArgentinaClock): void {
+    function renderAuthenticated(clubs: readonly ClubEncargado[], windowRange: ReservationWindow): void {
         const user = api.getUser();
         if (user === null) {
             render();
@@ -197,7 +197,7 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
         }
 
         const activeClub = clubs.find(c => c.club === urlState.club) ?? clubs[0]!;
-        const activeFecha = urlState.fecha ?? clock.desde;
+        const activeFecha = urlState.fecha ?? windowRange.desde;
 
         const canonical = formatUrlSearch({
             vista: urlState.vista,
@@ -218,13 +218,13 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
             clubs,
             activeClub,
             activeFecha,
-            clock,
+            window: windowRange,
             urlState,
             navigate,
             createNav: createAppNav,
             reload: () => {
                 cachedClubs = null;
-                cachedClock = null;
+                cachedWindow = null;
                 render();
             },
         });
@@ -250,8 +250,8 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
             return;
         }
 
-        if (cachedClubs !== null && cachedClock !== null) {
-            renderAuthenticated(cachedClubs, cachedClock);
+        if (cachedClubs !== null && cachedWindow !== null) {
+            renderAuthenticated(cachedClubs, cachedWindow);
             return;
         }
 
@@ -268,13 +268,13 @@ export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {
 
         void Promise.all([
             api.callProcedure<readonly ClubEncargado[]>('mis_clubes', {}, controller.signal),
-            api.getClock(controller.signal),
+            api.getReservationWindow(controller.signal),
         ])
-            .then(([clubs, clock]) => {
+            .then(([clubs, windowRange]) => {
                 if (controller.signal.aborted) return;
                 cachedClubs = clubs;
-                cachedClock = clock;
-                renderAuthenticated(clubs, clock);
+                cachedWindow = windowRange;
+                renderAuthenticated(clubs, windowRange);
             })
             .catch((error: unknown) => {
                 if (controller.signal.aborted || (error instanceof Error && error.name === 'AbortError')) {

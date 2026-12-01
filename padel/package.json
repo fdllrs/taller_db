@@ -40,7 +40,7 @@
         "typescript": "^7.0.2"
     },
     "scripts": {
-        "build": "tsc -p tsconfig.json && tsc -p front-jugadores/tsconfig.json && tsc -p front-clubes/tsconfig.json",
+        "build": "tsc -p tsconfig.json && tsc -p front-shared/tsconfig.json && tsc -p front-jugadores/tsconfig.json && tsc -p front-clubes/tsconfig.json",
         "start": "node --env-file-if-exists=.env ./dist/server.js",
         "auth:create-admin": "node --env-file-if-exists=.env ./dist/create-admin.js",
         "data:load": "node --env-file-if-exists=.env ./dist/load-data.js",

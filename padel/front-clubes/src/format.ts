@@ -1,3 +1,14 @@
+import {
+    addDays,
+    blockIndexToTime,
+    formatFechaCorta,
+    formatFechaLarga,
+    parseFechaUtc,
+    timeToBlockIndex,
+} from '../../front-shared/dist/format.js';
+
+export {addDays, blockIndexToTime, formatFechaCorta, formatFechaLarga, timeToBlockIndex};
+
 export type AgendaHorario = {
     readonly apertura: string;
     readonly cierre: string;
@@ -27,47 +38,11 @@ export type AgendaResult = {
 
 export const BLOCK_HEIGHT_PX = 40;
 
-const DIAS_CORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
-const DIAS_LARGO = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'] as const;
 export const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] as const;
 export const HORA_BLOQUE_OPTIONS: readonly string[] = Array.from(
     {length: 49},
     (_, idx) => blockIndexToTime(idx),
 );
-const MESES = [
-    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
-    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
-] as const;
-
-export function timeToBlockIndex(hora: string): number {
-    return Number(hora.slice(0, 2)) * 2 + (hora.slice(3, 5) === '30' ? 1 : 0);
-}
-
-export function blockIndexToTime(index: number): string {
-    const hour = Math.floor(index / 2);
-    const minute = index % 2 === 0 ? '00' : '30';
-    return `${String(hour).padStart(2, '0')}:${minute}`;
-}
-
-function parseFechaUtc(fecha: string): Date {
-    const year = Number(fecha.slice(0, 4));
-    const month = Number(fecha.slice(5, 7));
-    const day = Number(fecha.slice(8, 10));
-    return new Date(Date.UTC(year, month - 1, day));
-}
-
-function formatUtcDate(date: Date): string {
-    const year = String(date.getUTCFullYear()).padStart(4, '0');
-    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(date.getUTCDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-}
-
-export function addDays(fecha: string, days: number): string {
-    const date = parseFechaUtc(fecha);
-    date.setUTCDate(date.getUTCDate() + days);
-    return formatUtcDate(date);
-}
 
 export function isoDayOfWeek(fecha: string): number {
     const day = parseFechaUtc(fecha).getUTCDay();
@@ -77,16 +52,6 @@ export function isoDayOfWeek(fecha: string): number {
 export function weekDatesFor(fecha: string): readonly string[] {
     const monday = addDays(fecha, 1 - isoDayOfWeek(fecha));
     return Array.from({length: 7}, (_, idx) => addDays(monday, idx));
-}
-
-export function formatFechaCorta(fecha: string): string {
-    const date = parseFechaUtc(fecha);
-    return `${DIAS_CORTO[date.getUTCDay()]!} ${date.getUTCDate()} ${MESES[date.getUTCMonth()]!.slice(0, 3)}`;
-}
-
-export function formatFechaLarga(fecha: string): string {
-    const date = parseFechaUtc(fecha);
-    return `${DIAS_LARGO[date.getUTCDay()]!} ${date.getUTCDate()} de ${MESES[date.getUTCMonth()]!}`;
 }
 
 export function formatDuracion(bloques: number): string {
@@ -119,13 +84,11 @@ export function isRangeFree(
     bounds: {
         readonly openIdx: number;
         readonly closeIdx: number;
-        readonly afterHora?: string | undefined;
         readonly exclude?: ReservationKeyRef | undefined;
     },
 ): boolean {
     if (endIdx - startIdx < 2) return false;
     if (startIdx < bounds.openIdx || endIdx > bounds.closeIdx) return false;
-    if (bounds.afterHora !== undefined && blockIndexToTime(startIdx) <= bounds.afterHora) return false;
     for (const r of reservas) {
         if (r.cancha !== cancha) continue;
         if (bounds.exclude && sameReservationKey(r, bounds.exclude)) continue;
@@ -145,7 +108,6 @@ export function computeValidStartIndices(
     bounds: {
         readonly openIdx: number;
         readonly closeIdx: number;
-        readonly afterHora?: string | undefined;
         readonly exclude?: ReservationKeyRef | undefined;
     },
 ): number[] {

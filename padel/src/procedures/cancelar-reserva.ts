@@ -1,6 +1,7 @@
 import {defineRecord} from 'system-definition';
 import {padelContext} from '../system.js';
 import {defineProcedure, procedureError, withTransaction} from './framework.js';
+import {deleteReservaCascade} from './reserva-helpers.js';
 
 export const cancelarReservaParams = defineRecord(padelContext, {
     club: {type: 'text', nullable: false},
@@ -13,7 +14,7 @@ export const cancelarReservaProcedure = defineProcedure({
     name: 'cancelar_reserva',
     params: cancelarReservaParams,
     async handler({pool, user, params}): Promise<Record<string, never>> {
-        const key = [params.club, params.cancha, params.fecha, params.hora_inicio];
+        const key = [params.club, params.cancha, params.fecha, params.hora_inicio] as const;
 
         return withTransaction(pool, async client => {
             const found = await client.query<{
@@ -49,26 +50,7 @@ export const cancelarReservaProcedure = defineProcedure({
                 throw procedureError(409, 'ya_empezo', 'No se puede cancelar una Reserva que ya empezó.');
             }
 
-            await client.query(
-                `DELETE FROM ssot.partida_jugadores
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                key,
-            );
-            await client.query(
-                `DELETE FROM ssot.partidas
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                key,
-            );
-            await client.query(
-                `DELETE FROM ssot.bloques_reservados
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                key,
-            );
-            await client.query(
-                `DELETE FROM ssot.reservas
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                key,
-            );
+            await deleteReservaCascade(client, key);
 
             return {};
         });

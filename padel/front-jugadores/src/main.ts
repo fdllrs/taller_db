@@ -1,7 +1,7 @@
 import {ApiRequestError, createApiClient, type ApiClient, type AuthSession} from './api.js';
 import {renderAuthView} from './auth.js';
 import {openBookingSheet, type BookingSheetController} from './booking-sheet.js';
-import {createNavWidget, type NavWidgetOptions} from './nav.js';
+import {createNavWidget, type NavWidgetOptions} from '../../front-shared/dist/nav.js';
 import {
     createTabRegistry,
     type FreeBlockSelection,

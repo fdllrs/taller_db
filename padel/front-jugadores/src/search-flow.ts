@@ -580,7 +580,7 @@ export function mountSearchFlow(
             const empty = document.createElement('p');
             empty.className = 'muted vacio';
             empty.dataset['searchEmpty'] = '';
-            empty.textContent = 'No hay horarios libres. Probá otra franja u otro día.';
+            empty.textContent = 'No hay horarios libres. Probá otro horario u otro día.';
             const changeDayBtn = document.createElement('button');
             changeDayBtn.type = 'button';
             changeDayBtn.className = 'btn sec full';

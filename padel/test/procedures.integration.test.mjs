@@ -347,7 +347,7 @@ test('ver_club returns court blocks, marks started and reserved blocks occupied,
     });
 });
 
-test('procedure framework helpers support optional params, transactions (commit/rollback), and /jugadores/ventana', async () => {
+test('procedure framework helpers support optional params, transactions (commit/rollback), and ventana_de_reserva', async () => {
     const optionalSchema = defineRecord(padelContext, {
         club: {type: 'text', nullable: false},
         nota: {type: 'text', nullable: true},
@@ -383,11 +383,9 @@ test('procedure framework helpers support optional params, transactions (commit/
             const token = await registerPlayer(base, 'jugador_fw');
 
             const clock = await readArgentinaClock(validatedPool);
-            const ventanaRes = await fetch(`${base}/jugadores/ventana`, {
-                headers: {Authorization: `Bearer ${token}`},
-            });
+            const ventanaRes = await callProc(base, 'ventana_de_reserva', {}, token);
             assert.equal(ventanaRes.status, 200);
-            assert.deepEqual(await ventanaRes.json(), {desde: clock.desde, hasta: clock.hasta});
+            assert.deepEqual(ventanaRes.body, {desde: clock.desde, hasta: clock.hasta});
 
             // withTransaction commits on success.
             const committed = await withTransaction(validatedPool, async client => {

@@ -1,3 +1,16 @@
+import {
+    addDays,
+    blockIndexToTime,
+    DIAS_CORTO,
+    formatFechaCorta,
+    formatFechaLarga,
+    MESES,
+    parseFechaUtc,
+    timeToBlockIndex,
+} from '../../front-shared/dist/format.js';
+
+export {addDays, formatFechaCorta, formatFechaLarga};
+
 export type HorarioRow = {
     readonly dia_semana: number;
     readonly apertura: string;
@@ -15,13 +28,7 @@ export type FechaTileParts = {
     readonly month: string;
 };
 
-const DIAS_CORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
-const DIAS_LARGO = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'] as const;
 const DIAS_ISODOW = ['', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'] as const;
-const MESES = [
-    'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
-    'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
-] as const;
 
 function formatHoraCorta(hhmm: string): string {
     const hour = Number(hhmm.slice(0, 2));
@@ -55,26 +62,6 @@ export function formatHorario(rows: readonly HorarioRow[]): string {
     return runs.join(' · ');
 }
 
-function parseFechaUtc(fecha: string): Date {
-    const year = Number(fecha.slice(0, 4));
-    const month = Number(fecha.slice(5, 7));
-    const day = Number(fecha.slice(8, 10));
-    return new Date(Date.UTC(year, month - 1, day));
-}
-
-function formatUtcDate(date: Date): string {
-    const year = String(date.getUTCFullYear()).padStart(4, '0');
-    const month = String(date.getUTCMonth() + 1).padStart(2, '0');
-    const day = String(date.getUTCDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-}
-
-export function addDays(fecha: string, days: number): string {
-    const date = parseFechaUtc(fecha);
-    date.setUTCDate(date.getUTCDate() + days);
-    return formatUtcDate(date);
-}
-
 export function dateRange(desde: string, hasta: string): string[] {
     const dates: string[] = [];
     for (let cursor = desde; cursor <= hasta; cursor = addDays(cursor, 1)) {
@@ -90,26 +77,6 @@ export function formatFechaTile(fecha: string): FechaTileParts {
         day: String(date.getUTCDate()),
         month: MESES[date.getUTCMonth()]!.slice(0, 3).toUpperCase(),
     };
-}
-
-export function formatFechaCorta(fecha: string): string {
-    const date = parseFechaUtc(fecha);
-    return `${DIAS_CORTO[date.getUTCDay()]!} ${date.getUTCDate()} ${MESES[date.getUTCMonth()]!.slice(0, 3)}`;
-}
-
-export function formatFechaLarga(fecha: string): string {
-    const date = parseFechaUtc(fecha);
-    return `${DIAS_LARGO[date.getUTCDay()]!} ${date.getUTCDate()} de ${MESES[date.getUTCMonth()]!}`;
-}
-
-function timeToBlockIndex(hora: string): number {
-    return Number(hora.slice(0, 2)) * 2 + (hora.slice(3, 5) === '30' ? 1 : 0);
-}
-
-function blockIndexToTime(index: number): string {
-    const hour = Math.floor(index / 2);
-    const minute = index % 2 === 0 ? '00' : '30';
-    return `${String(hour).padStart(2, '0')}:${minute}`;
 }
 
 export function formatRango(horaInicio: string, bloques: number): string {

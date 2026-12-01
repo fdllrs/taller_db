@@ -1,5 +1,5 @@
 import {ApiRequestError, type ApiClient, type AuthSession} from './api.js';
-import {createNavWidget} from './nav.js';
+import {createNavWidget} from '../../front-shared/dist/nav.js';
 import {authModeHref, type AuthMode, type PlayerUrlState} from './url-state.js';
 
 export type AuthViewOptions = {

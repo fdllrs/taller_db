@@ -23,7 +23,7 @@ import {
     createNavWidget,
     isPlainNavigationClick,
     setNavWidgetActive,
-} from '../front-clubes/dist/nav.js';
+} from '../front-shared/dist/nav.js';
 import {
     DEFAULT_VISTA,
     DEFAULT_VISTAS,
@@ -288,11 +288,11 @@ test('front-clubes nav widget renders <a data-nav-widget> and respects Ctrl+clic
     }
 });
 
-test('front-clubes api client stores session in memory, fetches /clubes/reloj, and handles 401 expiry', async () => {
+test('front-clubes api client stores session in memory, calls ventana_de_reserva, and handles 401 expiry', async () => {
     const calls = [];
     const responses = [
         {status: 200, body: {token: 'tok-enc', expiresIn: 3600, user: {id: 'u1', usuario: 'enc_palermo'}}},
-        {status: 200, body: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '14:15'}},
+        {status: 200, body: {desde: '2026-12-01', hasta: '2026-12-15'}},
         {status: 200, body: [{club: 'palermo', nombre: 'Pádel Palermo'}]},
         {status: 401, body: {error: 'La sesión venció.', codigo: 'sin_sesion'}},
     ];
@@ -312,10 +312,10 @@ test('front-clubes api client stores session in memory, fetches /clubes/reloj, a
     await api.login('enc_palermo', 'encargado_palermo');
     assert.equal(api.isAuthenticated(), true);
 
-    const clock = await api.getClock();
-    assert.deepEqual(clock, {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '14:15'});
-    assert.equal(calls[1].url, '/clubes/reloj');
-    assert.equal(calls[1].init.method, 'GET');
+    const win = await api.getReservationWindow();
+    assert.deepEqual(win, {desde: '2026-12-01', hasta: '2026-12-15'});
+    assert.equal(calls[1].url, '/api/procedimientos/ventana_de_reserva');
+    assert.equal(calls[1].init.method, 'POST');
 
     const clubs = await api.callProcedure('mis_clubes');
     assert.deepEqual(clubs, [{club: 'palermo', nombre: 'Pádel Palermo'}]);
@@ -356,15 +356,15 @@ test('front-clubes format helpers handle 40px blocks, a_nombre_de fallback, rang
     };
     assert.equal(sameReservationKey(r1, {...r1}), true);
 
-    const bounds = {openIdx: 36, closeIdx: 44, afterHora: '18:15'}; // 18:00 .. 22:00, started <= 18:15
-    assert.equal(isRangeFree([r1], 1, 36, 38, bounds), false); // 18:00 <= 18:15
+    const bounds = {openIdx: 36, closeIdx: 44}; // 18:00 .. 22:00
+    assert.equal(isRangeFree([r1], 1, 34, 36, bounds), false); // before openIdx
     assert.equal(isRangeFree([r1], 1, 37, 39, bounds), false); // 18:30-19:30 overlaps 19:00-20:30
     assert.equal(isRangeFree([r1], 1, 41, 43, bounds), true);  // 20:30-21:30 free
     assert.equal(isRangeFree([r1], 1, 37, 39, {...bounds, exclude: r1}), true); // #28 self-overlap ignored!
 
     assert.deepEqual(
         computeValidStartIndices([r1], 1, 2, bounds).map(blockIndexToTime),
-        ['20:30', '21:00'],
+        ['18:00', '20:30', '21:00'],
     );
 });
 
@@ -405,7 +405,7 @@ test('createAgendaView exposes extension hooks for #28 and createViewRegistry su
                 clearSession: () => {},
                 login: async () => { throw new Error('unused'); },
                 logout: async () => {},
-                getClock: async () => ({desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'}),
+                getReservationWindow: async () => ({desde: '2026-12-01', hasta: '2026-12-15'}),
                 callProcedure: async () => ({
                     horario: {apertura: '18:00', cierre: '21:00'},
                     canchas: [{cancha: 1, nombre: 'Cancha 1'}],
@@ -425,7 +425,7 @@ test('createAgendaView exposes extension hooks for #28 and createViewRegistry su
             clubs: [{club: 'palermo', nombre: 'Pádel Palermo'}],
             activeClub: {club: 'palermo', nombre: 'Pádel Palermo'},
             activeFecha: '2026-12-01',
-            clock: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'},
+            window: {desde: '2026-12-01', hasta: '2026-12-15'},
             urlState: parseUrlState('?vista=agenda&club=palermo&fecha=2026-12-01'),
             navigate: () => {},
             createNav: opts => {
@@ -520,7 +520,7 @@ test('createConfigView loads 7 days via agenda, saves/renames Canchas, saves/cle
                 clearSession: () => {},
                 login: async () => { throw new Error('unused'); },
                 logout: async () => {},
-                getClock: async () => ({desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'}),
+                getReservationWindow: async () => ({desde: '2026-12-01', hasta: '2026-12-15'}),
                 callProcedure: async (name, params) => {
                     calls.push({name, params});
                     if (name === 'agenda') {
@@ -559,7 +559,7 @@ test('createConfigView loads 7 days via agenda, saves/renames Canchas, saves/cle
             clubs: [{club: 'palermo', nombre: 'Pádel Palermo'}],
             activeClub: {club: 'palermo', nombre: 'Pádel Palermo'},
             activeFecha: '2026-12-01',
-            clock: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'},
+            window: {desde: '2026-12-01', hasta: '2026-12-15'},
             urlState: parseUrlState('?vista=config&club=palermo&fecha=2026-12-01', ['agenda', 'config']),
             navigate: () => {},
             createNav: opts => {
@@ -670,7 +670,7 @@ test('createAgendaEditHooks handles drag-to-reserve popover, single-click modal 
             clearSession: () => {},
             login: async () => { throw new Error('unused'); },
             logout: async () => {},
-            getClock: async () => ({desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'}),
+            getReservationWindow: async () => ({desde: '2026-12-01', hasta: '2026-12-15'}),
             callProcedure: async (name, params) => {
                 procCalls.push({name, params});
                 if (name === 'agenda') {
@@ -705,7 +705,7 @@ test('createAgendaEditHooks handles drag-to-reserve popover, single-click modal 
             clubs: [{club: 'palermo', nombre: 'Pádel Palermo'}],
             activeClub: {club: 'palermo', nombre: 'Pádel Palermo'},
             activeFecha: '2026-12-01',
-            clock: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'},
+            window: {desde: '2026-12-01', hasta: '2026-12-15'},
             urlState: parseUrlState('?vista=agenda&club=palermo&fecha=2026-12-01'),
             navigate: () => {},
             createNav: opts => {

@@ -1,14 +1,17 @@
 import {defineRecord} from 'system-definition';
 import {padelContext} from '../system.js';
 import {
-    blockIndexToTime,
     defineProcedure,
-    isPgUniqueViolation,
     procedureError,
     timeToBlockIndex,
     withTransaction,
 } from './framework.js';
-import type {ReservaClave} from './reservar.js';
+import {
+    assertReservaScheduleValid,
+    deleteReservaCascade,
+    insertReservaWithBlocks,
+    type ReservaClave,
+} from './reserva-helpers.js';
 
 export const cambiarHorarioReservaParams = defineRecord(padelContext, {
     club: {type: 'text', nullable: false},
@@ -23,7 +26,7 @@ export const cambiarHorarioReservaProcedure = defineProcedure({
     name: 'cambiar_horario_reserva',
     params: cambiarHorarioReservaParams,
     async handler({pool, user, params}): Promise<ReservaClave> {
-        const oldKey = [params.club, params.cancha, params.fecha, params.hora_inicio];
+        const oldKey = [params.club, params.cancha, params.fecha, params.hora_inicio] as const;
 
         return withTransaction(pool, async client => {
             const found = await client.query<{
@@ -65,55 +68,22 @@ export const cambiarHorarioReservaProcedure = defineProcedure({
 
             const newStartIdx = timeToBlockIndex(params.nuevo_inicio);
             const newEndIdx = timeToBlockIndex(params.nuevo_fin);
-            if (newEndIdx - newStartIdx < 2) {
-                throw procedureError(
-                    409,
-                    'duracion_minima',
-                    'La Reserva debe durar al menos 2 Bloques (1 hora).',
-                );
-            }
-            if (row.fuera_de_ventana) {
-                throw procedureError(
-                    409,
-                    'fuera_de_ventana',
-                    'La fecha debe estar entre hoy y dentro de 14 días.',
-                );
-            }
-            if (row.ya_empezo) {
-                throw procedureError(
-                    409,
-                    'ya_empezo',
-                    'No se puede mover una Reserva que ya empezó ni a un horario que ya empezó.',
-                );
-            }
-
-            const horarioResult = await client.query<{
-                readonly apertura: string;
-                readonly cierre: string;
-            }>(
-                `SELECT apertura, cierre
-                 FROM ssot.horarios
-                 WHERE club = $1 AND dia_semana = $2`,
-                [params.club, row.dia_semana],
-            );
-            const horario = horarioResult.rows[0];
-            if (!horario) {
-                throw procedureError(409, 'fuera_de_horario', 'El Club está cerrado ese día.');
-            }
-            if (newStartIdx < timeToBlockIndex(horario.apertura) || newEndIdx > timeToBlockIndex(horario.cierre)) {
-                throw procedureError(
-                    409,
-                    'fuera_de_horario',
-                    'El horario elegido queda fuera del Horario del Club.',
-                );
-            }
+            await assertReservaScheduleValid(client, {
+                club: params.club,
+                diaSemana: row.dia_semana,
+                startIdx: newStartIdx,
+                endIdx: newEndIdx,
+                fueraDeVentana: row.fuera_de_ventana,
+                yaEmpezo: row.ya_empezo,
+                yaEmpezoMessage: 'No se puede mover una Reserva que ya empezó ni a un horario que ya empezó.',
+            });
 
             const partidaResult = await client.query<{readonly existe: number}>(
                 `SELECT 1 AS existe
                  FROM ssot.partidas
                  WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4
                  FOR UPDATE`,
-                oldKey,
+                [...oldKey],
             );
             const hasPartida = partidaResult.rows.length > 0;
             const jugadoresResult = await client.query<{
@@ -124,52 +94,21 @@ export const cambiarHorarioReservaProcedure = defineProcedure({
                  FROM ssot.partida_jugadores
                  WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4
                  ORDER BY orden`,
-                oldKey,
+                [...oldKey],
             );
 
-            await client.query(
-                `DELETE FROM ssot.partida_jugadores
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                oldKey,
-            );
-            await client.query(
-                `DELETE FROM ssot.partidas
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                oldKey,
-            );
-            await client.query(
-                `DELETE FROM ssot.bloques_reservados
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                oldKey,
-            );
-            await client.query(
-                `DELETE FROM ssot.reservas
-                 WHERE club = $1 AND cancha = $2 AND fecha = $3 AND hora_inicio = $4`,
-                oldKey,
-            );
+            await deleteReservaCascade(client, oldKey);
 
-            const blockHours: string[] = [];
-            for (let idx = newStartIdx; idx < newEndIdx; idx++) {
-                blockHours.push(blockIndexToTime(idx));
-            }
-
-            try {
-                await client.query(
-                    `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
-                     VALUES ($1, $2, $3, $4, $5, $6)`,
-                    [params.club, params.cancha, params.fecha, params.nuevo_inicio, row.titular, row.a_nombre_de],
-                );
-                await client.query(
-                    `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
-                     SELECT $1, $2, $3, unnest($4::time[]), $5`,
-                    [params.club, params.cancha, params.fecha, blockHours, params.nuevo_inicio],
-                );
-            } catch (error) {
-                if (isPgUniqueViolation(error)) {
-                    throw procedureError(409, 'horario_ocupado', 'Ese horario ya está ocupado.');
-                }
-                throw error;
-            }
+            const newKey = await insertReservaWithBlocks(client, {
+                club: params.club,
+                cancha: params.cancha,
+                fecha: params.fecha,
+                horaInicio: params.nuevo_inicio,
+                startIdx: newStartIdx,
+                endIdx: newEndIdx,
+                titular: row.titular,
+                aNombreDe: row.a_nombre_de,
+            });
 
             if (hasPartida) {
                 await client.query(
@@ -192,12 +131,7 @@ export const cambiarHorarioReservaProcedure = defineProcedure({
                 );
             }
 
-            return {
-                club: params.club,
-                cancha: params.cancha,
-                fecha: params.fecha,
-                hora_inicio: params.nuevo_inicio,
-            };
+            return newKey;
         });
     },
 });

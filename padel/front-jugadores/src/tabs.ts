@@ -2,7 +2,7 @@ import type {ApiClient, AuthenticatedUser} from './api.js';
 import type {BookingSheetCourtOption} from './booking-sheet.js';
 import {createClubesTab} from './clubes.js';
 import {createMisReservasTab} from './mis-reservas.js';
-import type {NavWidgetOptions} from './nav.js';
+import type {NavWidgetOptions} from '../../front-shared/dist/nav.js';
 import {createPartidasTab} from './partidas.js';
 import {createSearchFlowState, mountSearchFlow} from './search-flow.js';
 import type {PlayerUrlState, TabId} from './url-state.js';

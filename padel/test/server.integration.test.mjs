@@ -79,6 +79,36 @@ test('padel sessions run in America/Argentina/Buenos_Aires, Admin manages Club+C
             const entityNames = (await discovery.json()).map(e => e.name).sort();
             assert.equal(entityNames.length, 12);
 
+            // Verify FK metadata exposes isName & inComboBox cleanly across lookup entities.
+            const clubesEntity = await (await send('/api/entities/clubes', 'GET', undefined, adminToken)).json();
+            assert.deepEqual(clubesEntity.foreignKeys, [{
+                name: 'localidad',
+                entity: 'localidades',
+                fields: {provincia: 'provincia', localidad: 'localidad'},
+                displayFields: ['provincia', 'localidad', 'nombre'],
+                nameFields: ['nombre'],
+                comboBoxFields: ['nombre'],
+            }]);
+            const reservasEntity = await (await send('/api/entities/reservas', 'GET', undefined, adminToken)).json();
+            assert.deepEqual(reservasEntity.foreignKeys, [
+                {
+                    name: 'cancha',
+                    entity: 'canchas',
+                    fields: {club: 'club', cancha: 'cancha'},
+                    displayFields: ['club', 'cancha', 'nombre'],
+                    nameFields: ['nombre'],
+                    comboBoxFields: ['nombre'],
+                },
+                {
+                    name: 'titular',
+                    entity: 'usuarios',
+                    fields: {titular: 'usuario'},
+                    displayFields: ['usuario'],
+                    nameFields: ['usuario'],
+                    comboBoxFields: ['usuario'],
+                },
+            ]);
+
             // 3. Public registration creates a non-Admin Usuario (Jugador / future Encargado).
             const regRes = await send('/api/auth/register', 'POST', {
                 usuario: 'encargado_uno',
@@ -272,7 +302,7 @@ test('padel server serves Front de Jugadores at /jugadores while keeping Admin F
     });
 });
 
-test('padel server serves Front de Clubes at /clubes, hides TS sources, and protects /clubes/reloj', async () => {
+test('padel server serves Front de Clubes at /clubes, hides TS sources, and omits non-procedure /jugadores/ventana and /clubes/reloj routes', async () => {
     await withPadelDatabase(async ({config}) => {
         const started = await startPadelServer({
             port: 0,
@@ -308,8 +338,15 @@ test('padel server serves Front de Clubes at /clubes, hides TS sources, and prot
             const srcLeak = await fetch(`${base}/clubes/src/main.ts`);
             assert.equal(srcLeak.status, 404);
 
-            const unauthReloj = await fetch(`${base}/clubes/reloj`);
-            assert.equal(unauthReloj.status, 401);
+            const sharedJsRes = await fetch(`${base}/front-shared/dist/nav.js`);
+            assert.equal(sharedJsRes.status, 200);
+            assert.match(sharedJsRes.headers.get('content-type') ?? '', /javascript/);
+            const sharedSrcLeak = await fetch(`${base}/front-shared/src/nav.ts`);
+            assert.equal(sharedSrcLeak.status, 404);
+
+            // Non-procedure clock/window routes must not exist (404).
+            assert.equal((await fetch(`${base}/clubes/reloj`)).status, 404);
+            assert.equal((await fetch(`${base}/jugadores/ventana`)).status, 404);
 
             const loginRes = await fetch(`${base}/api/auth/login`, {
                 method: 'POST',
@@ -319,14 +356,25 @@ test('padel server serves Front de Clubes at /clubes, hides TS sources, and prot
             assert.equal(loginRes.status, 200);
             const {token} = await loginRes.json();
 
-            const relojRes = await fetch(`${base}/clubes/reloj`, {
+            assert.equal((await fetch(`${base}/clubes/reloj`, {
                 headers: {Authorization: `Bearer ${token}`},
+            })).status, 404);
+            assert.equal((await fetch(`${base}/jugadores/ventana`, {
+                headers: {Authorization: `Bearer ${token}`},
+            })).status, 404);
+
+            const ventanaRes = await fetch(`${base}/api/procedimientos/ventana_de_reserva`, {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${token}`,
+                },
+                body: JSON.stringify({}),
             });
-            assert.equal(relojRes.status, 200);
-            const reloj = await relojRes.json();
-            assert.match(reloj.desde, /^\d{4}-\d{2}-\d{2}$/);
-            assert.match(reloj.hasta, /^\d{4}-\d{2}-\d{2}$/);
-            assert.match(reloj.horaActual, /^\d{2}:\d{2}$/);
+            assert.equal(ventanaRes.status, 200);
+            const ventana = await ventanaRes.json();
+            assert.match(ventana.desde, /^\d{4}-\d{2}-\d{2}$/);
+            assert.match(ventana.hasta, /^\d{4}-\d{2}-\d{2}$/);
         } finally {
             await started.close();
         }

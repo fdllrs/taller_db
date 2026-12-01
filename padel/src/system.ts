@@ -41,6 +41,7 @@ const padelTypes = defineTypes({
         return {
             ...completeCoreField(fieldDef, name),
             isName: fieldDef.isName ?? false,
+            inComboBox: fieldDef.inComboBox ?? false,
             label: fieldDef.label ?? name.replace(/_/g, ' '),
             description: fieldDef.description ?? '',
             maxLength: fieldDef.maxLength ?? 100,
@@ -104,12 +105,12 @@ const baseContext = withValidators(padelTypes, {validarHorario, validarDiaSemana
 // Stage 1: root entities (provincias, usuarios).
 const provincia = defineRecord(baseContext, {
     provincia: {type: 'text', label: 'Provincia', nullable: false},
-    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true},
+    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true, inComboBox: true},
 });
 
 const usuario = defineRecord(baseContext, {
     id: {type: 'text', nullable: false, writable: false as const, visible: false as const, onCreate: 'uuid' as const},
-    usuario: {type: 'text', label: 'Usuario', nullable: false, isName: true, transform: 'username' as const},
+    usuario: {type: 'text', label: 'Usuario', nullable: false, isName: true, inComboBox: true, transform: 'username' as const},
     contrasena_hash: {
         type: 'text',
         nullable: false,
@@ -157,7 +158,7 @@ const usuarios = defineEntity(stage1, {
 const localidad = defineRecord(stage1, {
     ...extractPk(provincias),
     localidad: {type: 'text', label: 'Localidad', nullable: false},
-    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true},
+    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true, inComboBox: true},
 });
 
 const administrador = defineRecord(stage1, {
@@ -183,7 +184,7 @@ const administradores = defineEntity(stage2, {
 // Stage 3: clubes.
 const club = defineRecord(stage2, {
     club: {type: 'text', label: 'Club', nullable: false},
-    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true},
+    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true, inComboBox: true},
     ...extractPk(localidades),
 });
 
@@ -200,7 +201,7 @@ const clubes = defineEntity(stage3, {
 const cancha = defineRecord(stage3, {
     ...extractPk(clubes),
     cancha: {type: 'posInteger', label: 'Cancha', nullable: false},
-    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true},
+    nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true, inComboBox: true},
 });
 
 const horario = defineRecord(stage3, {

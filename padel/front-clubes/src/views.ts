@@ -1,5 +1,5 @@
-import type {ApiClient, ArgentinaClock, AuthenticatedUser} from './api.js';
-import type {NavWidgetOptions} from './nav.js';
+import type {ApiClient, AuthenticatedUser, ReservationWindow} from './api.js';
+import type {NavWidgetOptions} from '../../front-shared/dist/nav.js';
 import type {ClubUrlState, VistaId} from './url-state.js';
 
 export type ClubEncargado = {
@@ -15,7 +15,7 @@ export type ClubViewContext = {
     readonly clubs: readonly ClubEncargado[];
     readonly activeClub: ClubEncargado;
     readonly activeFecha: string;
-    readonly clock: ArgentinaClock;
+    readonly window: ReservationWindow;
     readonly urlState: ClubUrlState;
     readonly navigate: (href: string, options?: {readonly replace?: boolean}) => void;
     readonly createNav: (options: NavWidgetOptions) => HTMLAnchorElement;

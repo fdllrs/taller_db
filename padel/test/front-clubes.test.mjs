@@ -12,10 +12,12 @@ import {
     formatDuracion,
     formatFechaCorta,
     formatFechaLarga,
+    isoDayOfWeek,
     isRangeFree,
     reservationDisplayName,
     sameReservationKey,
     timeToBlockIndex,
+    weekDatesFor,
 } from '../front-clubes/dist/format.js';
 import {
     createNavWidget,
@@ -31,6 +33,7 @@ import {
 } from '../front-clubes/dist/url-state.js';
 import {createViewRegistry} from '../front-clubes/dist/views.js';
 import {createAgendaView} from '../front-clubes/dist/agenda.js';
+import {CONFIG_VISTA_ID, createConfigView} from '../front-clubes/dist/config-view.js';
 
 function createFakeDom() {
     function makeNode(tagName) {
@@ -418,6 +421,201 @@ test('createAgendaView exposes extension hooks for #28 and createViewRegistry su
             ['slot', 1, '18:00'],
             ['res', 1, '19:00'],
         ]);
+
+        cleanup?.();
+    } finally {
+        restore();
+    }
+});
+
+test('isoDayOfWeek and weekDatesFor compute Mon..Sun dates for any date', () => {
+    // 2026-12-01 is Tuesday (2), 2026-12-06 is Sunday (7), 2026-11-30 is Monday (1).
+    assert.equal(isoDayOfWeek('2026-11-30'), 1);
+    assert.equal(isoDayOfWeek('2026-12-01'), 2);
+    assert.equal(isoDayOfWeek('2026-12-06'), 7);
+
+    assert.deepEqual(weekDatesFor('2026-12-01'), [
+        '2026-11-30',
+        '2026-12-01',
+        '2026-12-02',
+        '2026-12-03',
+        '2026-12-04',
+        '2026-12-05',
+        '2026-12-06',
+    ]);
+    assert.deepEqual(weekDatesFor('2026-12-06'), [
+        '2026-11-30',
+        '2026-12-01',
+        '2026-12-02',
+        '2026-12-03',
+        '2026-12-04',
+        '2026-12-05',
+        '2026-12-06',
+    ]);
+});
+
+test('createConfigView loads 7 days via agenda, saves/renames Canchas, saves/clears Horario, and shows verbatim backend errors', async () => {
+    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
+    const dom = createFakeDom();
+    const restore = dom.install();
+    try {
+        assert.equal(CONFIG_VISTA_ID, 'config');
+        const configView = createConfigView();
+        assert.equal(configView.id, 'config');
+        assert.equal(configView.label, 'Canchas y Horario');
+
+        const calls = [];
+        let canchas = [
+            {cancha: 1, nombre: 'Cancha 1'},
+            {cancha: 2, nombre: 'Cancha 2'},
+        ];
+        const horarios = new Map([
+            [1, {apertura: '08:00', cierre: '23:00'}],
+            [2, {apertura: '08:00', cierre: '23:00'}],
+            [3, {apertura: '08:00', cierre: '23:00'}],
+            [4, {apertura: '08:00', cierre: '23:00'}],
+            [5, {apertura: '08:00', cierre: '23:00'}],
+            [6, {apertura: '09:00', cierre: '22:00'}],
+        ]);
+
+        const container = dom.makeNode('div');
+        const cleanup = configView.render(container, {
+            api: {
+                getSession: () => null,
+                getUser: () => ({id: 'u1', usuario: 'enc_palermo'}),
+                isAuthenticated: () => true,
+                clearSession: () => {},
+                login: async () => { throw new Error('unused'); },
+                logout: async () => {},
+                getClock: async () => ({desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'}),
+                callProcedure: async (name, params) => {
+                    calls.push({name, params});
+                    if (name === 'agenda') {
+                        const dow = isoDayOfWeek(String(params.fecha));
+                        return {
+                            horario: horarios.get(dow) ?? null,
+                            canchas,
+                            reservas: [],
+                        };
+                    }
+                    if (name === 'guardar_cancha') {
+                        const existing = canchas.find(c => c.cancha === params.cancha);
+                        if (existing) {
+                            canchas = canchas.map(c => c.cancha === params.cancha ? {cancha: c.cancha, nombre: String(params.nombre)} : c);
+                        } else {
+                            canchas = [...canchas, {cancha: Number(params.cancha), nombre: String(params.nombre)}];
+                        }
+                        return {};
+                    }
+                    if (name === 'guardar_horario') {
+                        if (params.apertura === '22:00' && params.cierre === '10:00') {
+                            throw new ApiRequestError(409, 'El cierre debe ser posterior a la apertura.', 'cierre_antes_de_apertura');
+                        }
+                        const dia = Number(params.dia_semana);
+                        if (params.apertura === undefined && params.cierre === undefined) {
+                            horarios.delete(dia);
+                        } else {
+                            horarios.set(dia, {apertura: String(params.apertura), cierre: String(params.cierre)});
+                        }
+                        return {};
+                    }
+                    throw new Error(`Unexpected procedure: ${name}`);
+                },
+            },
+            user: {id: 'u1', usuario: 'enc_palermo'},
+            clubs: [{club: 'palermo', nombre: 'Pádel Palermo'}],
+            activeClub: {club: 'palermo', nombre: 'Pádel Palermo'},
+            activeFecha: '2026-12-01',
+            clock: {desde: '2026-12-01', hasta: '2026-12-15', horaActual: '10:00'},
+            urlState: parseUrlState('?vista=config&club=palermo&fecha=2026-12-01', ['agenda', 'config']),
+            navigate: () => {},
+            createNav: opts => {
+                const a = dom.makeNode('a');
+                a.href = opts.href;
+                a.dataset['navWidget'] = '';
+                a.textContent = opts.label;
+                return a;
+            },
+            reload: () => {},
+        });
+
+        await flush();
+        await flush();
+
+        // Loaded using 7 agenda calls Mon..Sun.
+        const agendaCalls = calls.filter(c => c.name === 'agenda');
+        assert.equal(agendaCalls.length, 7);
+        assert.deepEqual(
+            agendaCalls.map(c => c.params.fecha),
+            ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'],
+        );
+
+        // Admin-delete note is rendered.
+        const note = container.querySelector('[data-canchas-delete-note]');
+        assert.ok(note);
+        assert.match(note.textContent, /Administrador/);
+
+        // Rename Cancha 2.
+        const renameInput = container.querySelector('[data-cancha-nombre-input="2"]');
+        assert.ok(renameInput);
+        renameInput.value = 'Cancha Techada';
+        renameInput.dispatch('input');
+        const renameForm = container.querySelector('[data-cancha-row="2"]');
+        assert.ok(renameForm);
+        renameForm.dispatch('submit');
+        await flush();
+        await flush();
+        assert.ok(calls.some(c => c.name === 'guardar_cancha' && c.params.cancha === 2 && c.params.nombre === 'Cancha Techada'));
+
+        // Add Cancha 3.
+        const newNum = container.querySelector('[data-cancha-new-num]');
+        const newNombre = container.querySelector('[data-cancha-new-nombre]');
+        assert.equal(newNum.value, '3');
+        newNombre.value = 'Cancha 3';
+        newNombre.dispatch('input');
+        const addForm = container.querySelector('[data-cancha-add-form]');
+        addForm.dispatch('submit');
+        await flush();
+        await flush();
+        assert.ok(calls.some(c => c.name === 'guardar_cancha' && c.params.cancha === 3 && c.params.nombre === 'Cancha 3'));
+        assert.ok(container.querySelector('[data-cancha-row="3"]'));
+
+        // Verbatim backend error when cierre <= apertura on Sunday (7).
+        const ap7 = container.querySelector('[data-horario-apertura="7"]');
+        const ci7 = container.querySelector('[data-horario-cierre="7"]');
+        ap7.value = '22:00';
+        ap7.dispatch('input');
+        ci7.value = '10:00';
+        ci7.dispatch('input');
+        container.querySelector('[data-horario-row="7"]').dispatch('submit');
+        await flush();
+        const err7 = container.querySelector('[data-horario-error="7"]');
+        assert.ok(err7);
+        assert.equal(err7.textContent, 'El cierre debe ser posterior a la apertura.');
+
+        // Valid Sunday save with 24:00.
+        ap7.value = '10:00';
+        ap7.dispatch('input');
+        ci7.value = '24:00';
+        ci7.dispatch('input');
+        container.querySelector('[data-horario-row="7"]').dispatch('submit');
+        await flush();
+        await flush();
+        assert.ok(calls.some(c =>
+            c.name === 'guardar_horario'
+            && c.params.dia_semana === 7
+            && c.params.apertura === '10:00'
+            && c.params.cierre === '24:00'));
+
+        // Clear Monday (1) via Cerrado button -> omits apertura & cierre.
+        container.querySelector('[data-horario-clear="1"]').dispatch('click');
+        await flush();
+        await flush();
+        assert.ok(calls.some(c =>
+            c.name === 'guardar_horario'
+            && c.params.dia_semana === 1
+            && !('apertura' in c.params)
+            && !('cierre' in c.params)));
 
         cleanup?.();
     } finally {

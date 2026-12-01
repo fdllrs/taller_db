@@ -29,6 +29,11 @@ export const BLOCK_HEIGHT_PX = 40;
 
 const DIAS_CORTO = ['Dom', 'Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb'] as const;
 const DIAS_LARGO = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'] as const;
+export const DIAS_SEMANA = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'] as const;
+export const HORA_BLOQUE_OPTIONS: readonly string[] = Array.from(
+    {length: 49},
+    (_, idx) => blockIndexToTime(idx),
+);
 const MESES = [
     'enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio',
     'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre',
@@ -62,6 +67,16 @@ export function addDays(fecha: string, days: number): string {
     const date = parseFechaUtc(fecha);
     date.setUTCDate(date.getUTCDate() + days);
     return formatUtcDate(date);
+}
+
+export function isoDayOfWeek(fecha: string): number {
+    const day = parseFechaUtc(fecha).getUTCDay();
+    return day === 0 ? 7 : day;
+}
+
+export function weekDatesFor(fecha: string): readonly string[] {
+    const monday = addDays(fecha, 1 - isoDayOfWeek(fecha));
+    return Array.from({length: 7}, (_, idx) => addDays(monday, idx));
 }
 
 export function formatFechaCorta(fecha: string): string {

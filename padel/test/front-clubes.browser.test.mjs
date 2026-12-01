@@ -328,3 +328,163 @@ test('Front de Clubes E2E: login, club selector, neon 40px agenda, reservar with
         }
     });
 });
+
+test('Front de Clubes E2E (#29): nav widget to Canchas y Horario, add/rename Cancha, update/clear Horario (24:00 & verbatim errors), reflected on Agenda', {
+    timeout: 90000,
+    skip: skipBrowser,
+}, async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+
+        const {rows: [clock]} = await validatedPool.query(
+            `SELECT (
+                SELECT (localtimestamp::date + offset_dias)
+                FROM generate_series(1, 14) AS offset_dias
+                WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 6
+                LIMIT 1
+            ) AS proximo_sabado,
+            (
+                SELECT (localtimestamp::date + offset_dias)
+                FROM generate_series(1, 14) AS offset_dias
+                WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 7
+                LIMIT 1
+            ) AS proximo_domingo`,
+        );
+
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+
+        try {
+            const origin = `http://127.0.0.1:${started.port}`;
+            await withBrowser(async ({send, evaluate, errors}) => {
+                async function pointerClick(selector) {
+                    const box = await evaluate(`
+                        const el = document.querySelector(${JSON.stringify(selector)});
+                        if (!el) throw new Error('Missing element: ' + ${JSON.stringify(selector)});
+                        el.scrollIntoView({block: 'center', inline: 'center'});
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0) throw new Error('Hidden element: ' + ${JSON.stringify(selector)});
+                        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+                    `);
+                    await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: box.x, y: box.y});
+                    await send('Input.dispatchMouseEvent', {type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1});
+                    await send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1});
+                }
+
+                await send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+                await send('Page.navigate', {url: `${origin}/clubes?vista=agenda&club=palermo&fecha=${clock.proximo_domingo}`});
+                await until(() => evaluate("return !!document.querySelector('[data-auth-form=\"login\"]')"), 'login form');
+
+                await evaluate(`
+                    document.querySelector('input[name="usuario"]').value = 'enc_palermo';
+                    document.querySelector('input[name="contrasena"]').value = 'encargado_palermo';
+                    document.querySelector('[data-auth-form]').requestSubmit();
+                `);
+                await until(() => evaluate("return !!document.querySelector('[data-agenda-closed]')"), 'palermo sunday closed initially');
+
+                // Navigate to Canchas y Horario via <a data-nav-widget>.
+                const navAttr = await evaluate(`
+                    const link = document.querySelector('[data-vista="config"]');
+                    return !!link && link.tagName === 'A' && link.hasAttribute('data-nav-widget');
+                `);
+                assert.equal(navAttr, true);
+                await pointerClick('[data-vista="config"]');
+                await until(() => evaluate("return !!document.querySelector('[data-config-canchas]') && !!document.querySelector('[data-horario-row=\"7\"]')"), 'config view loaded');
+                assert.equal(
+                    await evaluate('return window.location.search'),
+                    `?vista=config&club=palermo&fecha=${clock.proximo_domingo}`,
+                );
+
+                // Admin delete note visible.
+                assert.match(
+                    await evaluate("return document.querySelector('[data-canchas-delete-note]').textContent"),
+                    /Administrador/,
+                );
+
+                // 1. Add Cancha 3 and rename Cancha 2.
+                await evaluate(`
+                    const newName = document.querySelector('[data-cancha-new-nombre]');
+                    newName.value = 'Cancha Panorámica';
+                    newName.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                await pointerClick('[data-cancha-add-submit]');
+                await until(() => evaluate("return !!document.querySelector('[data-cancha-row=\"3\"]')"), 'cancha 3 added');
+
+                await evaluate(`
+                    const rename2 = document.querySelector('[data-cancha-nombre-input="2"]');
+                    rename2.value = 'Cancha Techada';
+                    rename2.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                await pointerClick('[data-cancha-save="2"]');
+                await until(() => evaluate("return !!document.querySelector('[data-cancha-ok=\"2\"]')"), 'cancha 2 renamed');
+
+                // 2. Invalid Horario (cierre <= apertura) shows verbatim backend error in #ff3b5c.
+                await evaluate(`
+                    const ap = document.querySelector('[data-horario-apertura="7"]');
+                    const ci = document.querySelector('[data-horario-cierre="7"]');
+                    ap.value = '22:00';
+                    ap.dispatchEvent(new Event('input', {bubbles: true}));
+                    ci.value = '10:00';
+                    ci.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                await pointerClick('[data-horario-save="7"]');
+                await until(() => evaluate("return !!document.querySelector('[data-horario-error=\"7\"]')"), 'sunday error');
+                const errMeta = await evaluate(`
+                    const el = document.querySelector('[data-horario-error="7"]');
+                    return {text: el.textContent, color: getComputedStyle(el).color};
+                `);
+                assert.equal(errMeta.text, 'El cierre debe ser posterior a la apertura.');
+                assert.equal(errMeta.color, 'rgb(255, 59, 92)');
+
+                // 3. Open Sunday (7) from 10:00 to 24:00.
+                await evaluate(`
+                    const ap = document.querySelector('[data-horario-apertura="7"]');
+                    const ci = document.querySelector('[data-horario-cierre="7"]');
+                    ap.value = '10:00';
+                    ap.dispatchEvent(new Event('input', {bubbles: true}));
+                    ci.value = '24:00';
+                    ci.dispatchEvent(new Event('input', {bubbles: true}));
+                `);
+                await pointerClick('[data-horario-save="7"]');
+                await until(() => evaluate("return document.querySelector('[data-horario-status=\"7\"]')?.textContent === '10:00–24:00'"), 'sunday saved 10:00-24:00');
+
+                // 4. Clear Saturday (6) via Cerrado button.
+                await pointerClick('[data-horario-clear="6"]');
+                await until(() => evaluate("return document.querySelector('[data-horario-status=\"6\"]')?.textContent === 'Cerrado'"), 'saturday cleared');
+
+                // 5. Navigate back to Agenda via <a data-nav-widget> -> Sunday is open 10:00..24:00 with 3 courts (including renamed Cancha Techada and Cancha Panorámica).
+                await pointerClick('[data-vista="agenda"]');
+                await until(() => evaluate("return !!document.querySelector('[data-cancha-col=\"3\"]')"), 'agenda updated with cancha 3');
+
+                const agendaSummary = await evaluate(`
+                    const headers = [...document.querySelectorAll('[data-cancha-header]')].map(el => el.textContent);
+                    const slotsC1 = [...document.querySelectorAll('[data-cancha="1"]')].map(el => el.dataset.hora);
+                    return {
+                        headers,
+                        firstHora: slotsC1[0],
+                        lastHora: slotsC1[slotsC1.length - 1],
+                        slotCount: slotsC1.length,
+                    };
+                `);
+                assert.deepEqual(agendaSummary.headers, ['Cancha 1', 'Cancha Techada', 'Cancha Panorámica']);
+                assert.equal(agendaSummary.firstHora, '10:00');
+                assert.equal(agendaSummary.lastHora, '23:30');
+                assert.equal(agendaSummary.slotCount, 28);
+
+                // Navigate to Saturday -> shows closed message.
+                await pointerClick(`[data-day-prev="${clock.proximo_sabado}"]`);
+                await until(() => evaluate("return !!document.querySelector('[data-agenda-closed]')"), 'saturday closed on agenda');
+
+                assert.deepEqual(errors, []);
+            });
+        } finally {
+            await started.close();
+        }
+    });
+});

@@ -265,6 +265,68 @@ test('padel server serves Front de Jugadores at /jugadores while keeping Admin F
             assert.equal(adminHome.status, 200);
             const adminHtml = await adminHome.text();
             assert.doesNotMatch(adminHtml, /\/jugadores\/dist\/main\.js/);
+            assert.doesNotMatch(adminHtml, /\/clubes\/dist\/main\.js/);
+        } finally {
+            await started.close();
+        }
+    });
+});
+
+test('padel server serves Front de Clubes at /clubes, hides TS sources, and protects /clubes/reloj', async () => {
+    await withPadelDatabase(async ({config}) => {
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            adminCredentials: {username: 'admin_clubes_front', password: 'padel_admin_password_2026'},
+        });
+        try {
+            const base = `http://127.0.0.1:${started.port}`;
+
+            const clubes = await fetch(`${base}/clubes`, {redirect: 'manual'});
+            assert.equal(clubes.status, 200);
+            const html = await clubes.text();
+            assert.match(html, /Bricolage\+Grotesque/);
+            assert.match(html, /\/clubes\/styles\/app\.css/);
+            assert.match(html, /\/clubes\/dist\/main\.js/);
+
+            const clubesSlash = await fetch(`${base}/clubes/?vista=agenda`, {redirect: 'manual'});
+            assert.equal(clubesSlash.status, 200);
+
+            const cssRes = await fetch(`${base}/clubes/styles/app.css`);
+            assert.equal(cssRes.status, 200);
+            assert.match(cssRes.headers.get('content-type') ?? '', /text\/css/);
+            const cssText = await cssRes.text();
+            assert.match(cssText, /#39ff14/i);
+            assert.match(cssText, /#ff3b5c/i);
+
+            const jsRes = await fetch(`${base}/clubes/dist/main.js`);
+            assert.equal(jsRes.status, 200);
+            assert.match(jsRes.headers.get('content-type') ?? '', /javascript/);
+
+            const srcLeak = await fetch(`${base}/clubes/src/main.ts`);
+            assert.equal(srcLeak.status, 404);
+
+            const unauthReloj = await fetch(`${base}/clubes/reloj`);
+            assert.equal(unauthReloj.status, 401);
+
+            const loginRes = await fetch(`${base}/api/auth/login`, {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({usuario: 'admin_clubes_front', contrasena: 'padel_admin_password_2026'}),
+            });
+            assert.equal(loginRes.status, 200);
+            const {token} = await loginRes.json();
+
+            const relojRes = await fetch(`${base}/clubes/reloj`, {
+                headers: {Authorization: `Bearer ${token}`},
+            });
+            assert.equal(relojRes.status, 200);
+            const reloj = await relojRes.json();
+            assert.match(reloj.desde, /^\d{4}-\d{2}-\d{2}$/);
+            assert.match(reloj.hasta, /^\d{4}-\d{2}-\d{2}$/);
+            assert.match(reloj.horaActual, /^\d{2}:\d{2}$/);
         } finally {
             await started.close();
         }

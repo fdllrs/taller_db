@@ -6,6 +6,8 @@ import {abrirPartidaProcedure} from './abrir-partida.js';
 import {agendaProcedure} from './agenda.js';
 import {buscarHorariosProcedure} from './buscar-horarios.js';
 import {cancelarReservaProcedure} from './cancelar-reserva.js';
+import {guardarCanchaProcedure} from './guardar-cancha.js';
+import {guardarHorarioProcedure} from './guardar-horario.js';
 import {listarClubesProcedure} from './listar-clubes.js';
 import {listarLocalidadesProcedure} from './listar-localidades.js';
 import {listarPartidasAbiertasProcedure} from './listar-partidas-abiertas.js';
@@ -27,6 +29,7 @@ export {
     type AgendaResult,
 } from './agenda.js';
 export {
+    assertClubEncargado,
     blockIndexToTime,
     defineProcedure,
     parseProcedureParams,
@@ -56,6 +59,14 @@ export {
     cancelarReservaParams,
     cancelarReservaProcedure,
 } from './cancelar-reserva.js';
+export {
+    guardarCanchaParams,
+    guardarCanchaProcedure,
+} from './guardar-cancha.js';
+export {
+    guardarHorarioParams,
+    guardarHorarioProcedure,
+} from './guardar-horario.js';
 export {
     listarClubesParams,
     listarClubesProcedure,
@@ -128,6 +139,8 @@ export const padelProcedures: readonly AnyProcedureDefinition[] = [
     salirProcedure as AnyProcedureDefinition,
     misClubesProcedure as AnyProcedureDefinition,
     agendaProcedure as AnyProcedureDefinition,
+    guardarCanchaProcedure as AnyProcedureDefinition,
+    guardarHorarioProcedure as AnyProcedureDefinition,
 ];
 
 export function registerProcedureApi(app: Express, pool: Pool, auth: Authentication): void {

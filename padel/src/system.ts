@@ -58,20 +58,36 @@ const padelTypes = defineTypes({
     },
 });
 
+function validarDiaSemana(horario: {dia_semana?: number | null}): Problem[] {
+    if (horario.dia_semana != null && (horario.dia_semana < 1 || horario.dia_semana > 7)) {
+        return [{
+            field: 'dia_semana',
+            messageKey: 'El día de la semana debe estar entre 1 (lunes) y 7 (domingo).',
+            severity: 'blocking',
+            details: {},
+        }];
+    }
+    return [];
+}
+
+function validarNombreNoVacio(row: {nombre?: string | null}): Problem[] {
+    if (typeof row.nombre === 'string' && row.nombre.trim().length === 0) {
+        return [{
+            field: 'nombre',
+            messageKey: 'El nombre no puede estar vacío.',
+            severity: 'blocking',
+            details: {},
+        }];
+    }
+    return [];
+}
+
 function validarHorario(horario: {
     dia_semana?: number | null;
     apertura?: string | null;
     cierre?: string | null;
 }): Problem[] {
-    const problems: Problem[] = [];
-    if (horario.dia_semana != null && (horario.dia_semana < 1 || horario.dia_semana > 7)) {
-        problems.push({
-            field: 'dia_semana',
-            messageKey: 'El día de la semana debe estar entre 1 (lunes) y 7 (domingo).',
-            severity: 'blocking',
-            details: {},
-        } satisfies Problem);
-    }
+    const problems: Problem[] = [...validarDiaSemana(horario)];
     if (horario.apertura != null && horario.cierre != null && horario.cierre <= horario.apertura) {
         problems.push({
             field: 'cierre',
@@ -83,7 +99,7 @@ function validarHorario(horario: {
     return problems;
 }
 
-const baseContext = withValidators(padelTypes, {validarHorario});
+const baseContext = withValidators(padelTypes, {validarHorario, validarDiaSemana, validarNombreNoVacio});
 
 // Stage 1: root entities (provincias, usuarios).
 const provincia = defineRecord(baseContext, {

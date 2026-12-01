@@ -1,6 +1,7 @@
 import {createAgendaView, type AgendaInteractionHooks} from './agenda.js';
 import {ApiRequestError, createApiClient, type ApiClient, type ArgentinaClock, type AuthSession} from './api.js';
 import {renderAuthView} from './auth.js';
+import {createConfigView} from './config-view.js';
 import {createNavWidget, type NavWidgetOptions} from './nav.js';
 import {formatUrlSearch, parseUrlState, vistaHref, type ClubUrlState} from './url-state.js';
 import {
@@ -23,7 +24,8 @@ export type ClubesAppController = {
 
 export function createClubesApp(root: HTMLElement, options: ClubesAppOptions = {}): ClubesAppController {
     const agendaView = createAgendaView(options.agendaHooks);
-    const registry = createViewRegistry([agendaView], options.views);
+    const configView = createConfigView();
+    const registry = createViewRegistry([agendaView, configView], options.views);
     const allowedVistas = registry.list.map(v => v.id);
 
     let urlState: ClubUrlState = parseUrlState(window.location.search, allowedVistas);

@@ -5,6 +5,7 @@ import {
     instanceProblems,
     isPlainObject,
     problem,
+    validateInstance,
     type Problem,
     type RecordDef,
     type RecordInstanceType,
@@ -41,12 +42,14 @@ export type ProcedureDefinition<
 > = {
     readonly name: string;
     readonly params: TParams;
+    readonly validators?: readonly string[];
     readonly handler: (ctx: ProcedureContext<ProcedureParams<TParams>>) => Promise<TResult>;
 };
 
 export type AnyProcedureDefinition = {
     readonly name: string;
     readonly params: ProcedureParamsDef;
+    readonly validators?: readonly string[];
     readonly handler: (ctx: ProcedureContext<never>) => Promise<unknown>;
 };
 
@@ -102,6 +105,7 @@ function shapeProblems(
 export function parseProcedureParams<TParams extends ProcedureParamsDef>(
     paramsDef: TParams,
     body: unknown,
+    validators?: readonly string[],
 ): ProcedureParams<TParams> {
     const entries = Object.entries(completeRecord(padelContext, paramsDef));
     const required = entries.filter(([, field]) => !field.nullable).map(([name]) => name);
@@ -118,7 +122,12 @@ export function parseProcedureParams<TParams extends ProcedureParamsDef>(
             problems,
         );
     }
-    const problems = instanceProblems(padelContext, paramsDef, raw);
+    const typeProblems = instanceProblems(padelContext, paramsDef, raw);
+    const problems = typeProblems.length > 0
+        ? typeProblems
+        : validators
+            ? validateInstance(padelContext.validators, validators, raw)
+            : [];
     if (problems.length > 0) {
         throw procedureError(
             400,
@@ -128,6 +137,22 @@ export function parseProcedureParams<TParams extends ProcedureParamsDef>(
         );
     }
     return raw as ProcedureParams<TParams>;
+}
+
+export async function assertClubEncargado(
+    db: SqlQueryable,
+    club: string,
+    usuario: string,
+): Promise<void> {
+    const authResult = await db.query<{readonly ok: number}>(
+        `SELECT 1 AS ok
+         FROM ssot.encargados_club
+         WHERE club = $1 AND usuario = $2`,
+        [club, usuario],
+    );
+    if (!authResult.rows[0]) {
+        throw procedureError(403, 'no_autorizado', 'No sos Encargado de ese Club.');
+    }
 }
 
 export async function withTransaction<T>(
@@ -190,7 +215,7 @@ export function registerProcedures(
     for (const procedure of procedures) {
         router.post(`/${procedure.name}`, async (req, res) => {
             const user = principal(res);
-            const params = parseProcedureParams(procedure.params, req.body);
+            const params = parseProcedureParams(procedure.params, req.body, procedure.validators);
             const result = await procedure.handler({
                 db: pool,
                 pool,

@@ -601,6 +601,136 @@ select:focus-visible {
     color: var(--muted);
 }
 
+/* Config view (Canchas y Horario) */
+.e-config-grid {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) minmax(340px, 1.35fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.e-config-card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: var(--r);
+    padding: 20px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.e-config-card h2 {
+    margin: 0;
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--neon);
+}
+
+.e-config-sub {
+    margin: 8px 0 0;
+    font-size: 16px;
+    font-weight: 800;
+    color: var(--txt);
+}
+
+.e-config-list,
+.e-horario-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.e-cancha-row {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px;
+    align-items: center;
+}
+
+.e-cancha-num {
+    min-width: 84px;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--muted);
+}
+
+.e-cancha-add {
+    display: grid;
+    grid-template-columns: 96px 1fr auto;
+    gap: 8px;
+    align-items: end;
+}
+
+.e-cancha-add-btn {
+    min-height: 48px;
+}
+
+.e-horario-row {
+    display: grid;
+    grid-template-columns: 140px 1fr 1fr auto;
+    gap: 8px;
+    align-items: end;
+    padding: 10px 12px;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    background: rgba(11, 12, 11, .45);
+}
+
+.e-horario-day {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    align-self: center;
+}
+
+.e-horario-day strong {
+    font-size: 16px;
+}
+
+.e-horario-badge {
+    display: inline-block;
+    width: fit-content;
+    padding: 2px 8px;
+    border-radius: 6px;
+    background: var(--neon-dim);
+    color: var(--neon);
+    font-size: 12px;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+}
+
+.e-horario-badge.closed {
+    background: var(--line);
+    color: var(--muted);
+}
+
+.e-horario-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.e-horario-actions .e-btn {
+    min-height: 48px;
+    flex: 0 0 auto;
+}
+
+.e-config-msg {
+    grid-column: 1 / -1;
+    margin: 0;
+}
+
+.e-ok {
+    color: var(--neon);
+    font-size: 14px;
+    font-weight: 800;
+}
+
+@media (max-width: 900px) {
+    .e-config-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
 /* Auth screen */
 .auth-shell {
     min-height: 100vh;
@@ -655,6 +785,11 @@ select:focus-visible {
     .e-res b { font-size: 14px; }
     .e-chips { grid-template-columns: repeat(4, 1fr); }
     .e-hint { display: none; }
+    .e-cancha-row,
+    .e-cancha-add,
+    .e-horario-row {
+        grid-template-columns: 1fr;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

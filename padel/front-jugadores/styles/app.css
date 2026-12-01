@@ -25,10 +25,12 @@ h1 { margin: 0 0 14px; font-size: 28px; font-weight: 800; letter-spacing: -.02em
 h2 { margin: 0 0 12px; font-size: 24px; font-weight: 800; letter-spacing: -.01em; }
 h3 { margin: 0 0 4px; font-size: 18px; font-weight: 800; }
 h4 { margin: 22px 0 10px; font-size: 12px; font-weight: 800; color: var(--muted); text-transform: uppercase; letter-spacing: .1em; }
-p { margin: 4px 0; }
-.muted { color: var(--muted); font-size: 15px; }
+h4.sec { margin-top: 24px; }
+p { margin: 4px 0; } .muted { color: var(--muted); font-size: 15px; }
 .ok { color: var(--neon); font-weight: 800; }
 .err { margin: 8px 0 0; color: var(--red); font-weight: 800; font-size: 15px; }
+.vacio { padding: 20px 0; text-align: center; }
+.gap { margin-top: 6px; }
 
 button, input, select {
     font: 500 16px "Bricolage Grotesque", system-ui, sans-serif;
@@ -298,6 +300,10 @@ select:focus-visible {
 .cal[aria-current="page"] em {
     background: #050605;
     color: var(--neon);
+}
+
+.cal.todas b {
+    font-size: 16px;
 }
 
 .fechatxt {

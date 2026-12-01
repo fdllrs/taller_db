@@ -117,6 +117,21 @@ export function formatRango(horaInicio: string, bloques: number): string {
     return `${horaInicio} – ${fin}`;
 }
 
+export function formatDuracion(bloques: number): string {
+    if (bloques === 2) return '1 h';
+    if (bloques === 3) return '1 h 30';
+    if (bloques === 4) return '2 h';
+    return `${bloques * 30} min`;
+}
+
+export function playerInitials(username: string): string {
+    const parts = username.trim().split(/[\s._-]+/).filter(Boolean);
+    if (parts.length >= 2) {
+        return `${parts[0]![0]!}${parts[1]![0]!}`.toUpperCase();
+    }
+    return username.trim().slice(0, 2).toUpperCase();
+}
+
 export function computeValidStarts(
     bloques: readonly BloqueEstado[],
     durationBlocks: number,

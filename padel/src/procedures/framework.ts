@@ -50,6 +50,18 @@ export type AnyProcedureDefinition = {
     readonly handler: (ctx: ProcedureContext<never>) => Promise<unknown>;
 };
 
+export function timeToBlockIndex(hora: string): number {
+    const hour = Number(hora.slice(0, 2));
+    const minute = Number(hora.slice(3, 5));
+    return hour * 2 + (minute === 30 ? 1 : 0);
+}
+
+export function blockIndexToTime(index: number): string {
+    const hour = Math.floor(index / 2);
+    const minute = index % 2 === 0 ? '00' : '30';
+    return `${String(hour).padStart(2, '0')}:${minute}`;
+}
+
 export function defineProcedure<TParams extends ProcedureParamsDef, TResult>(
     definition: ProcedureDefinition<TParams, TResult>,
 ): ProcedureDefinition<TParams, TResult> {

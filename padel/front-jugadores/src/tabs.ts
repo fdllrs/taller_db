@@ -1,7 +1,16 @@
 import type {ApiClient, AuthenticatedUser} from './api.js';
+import type {BookingSheetCourtOption} from './booking-sheet.js';
 import {createClubesTab} from './clubes.js';
+import {createMisReservasTab} from './mis-reservas.js';
 import type {NavWidgetOptions} from './nav.js';
 import type {PlayerUrlState, TabId} from './url-state.js';
+
+export type ReservationKeyHook = {
+    readonly club: string;
+    readonly cancha: number;
+    readonly fecha: string;
+    readonly hora_inicio: string;
+};
 
 export type FreeBlockSelection = {
     readonly club: string;
@@ -11,6 +20,7 @@ export type FreeBlockSelection = {
     readonly fecha: string;
     readonly horaInicio: string;
     readonly bloques: number;
+    readonly freeCanchas?: readonly BookingSheetCourtOption[];
 };
 
 export type TabContext = {
@@ -20,6 +30,8 @@ export type TabContext = {
     readonly navigate: (href: string, options?: {readonly replace?: boolean}) => void;
     readonly createNav: (options: NavWidgetOptions) => HTMLAnchorElement;
     readonly onSelectFreeBlock?: (selection: FreeBlockSelection) => void;
+    readonly onOpenPartida?: (reserva: ReservationKeyHook) => Promise<void> | void;
+    readonly onLeavePartida?: (partida: ReservationKeyHook) => Promise<void> | void;
 };
 
 export type TabCleanup = () => void;
@@ -57,13 +69,7 @@ export const defaultTabs: TabRegistry = {
         },
     },
     clubes: createClubesTab(),
-    'mis-reservas': {
-        id: 'mis-reservas',
-        label: 'Mis reservas',
-        render: container => {
-            renderEmptyShell(container, 'mis-reservas', 'Mis reservas', 'Todavía no tenés Reservas ni Partidas.');
-        },
-    },
+    'mis-reservas': createMisReservasTab(),
 };
 
 export function createTabRegistry(overrides: Partial<TabRegistry> = {}): TabRegistry {

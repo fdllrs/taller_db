@@ -5,6 +5,7 @@ import { defineTypes, type CoreFieldDef, completeCoreField, defineRecord,
     withValidators
 } from 'system-definition'
 import { humanBehaviours } from "system-definition/examples";
+import {defineAppSystem} from './app-system.js';
 import {appTypeDefs, appTypeBehaviours, inputConstraints} from './value-types.js';
 export {migrationAuthoring} from './migration-authoring.js';
 
@@ -12,6 +13,7 @@ const myHumanBehaviours: HumanProvider<typeof appTypeDefs> = {...humanBehaviours
 
 type MyFieldDef = CoreFieldDef<typeof appTypeDefs> & {
     isName?: boolean
+    inComboBox?: boolean
     label?: string
     description?: string
     maxLength?: number
@@ -33,6 +35,7 @@ const myTypes = defineTypes({
     completeField: (fieldDef: MyFieldDef, name: string) => ({
         ...completeCoreField(fieldDef, name),
         isName     : fieldDef.isName ?? false,
+        inComboBox : fieldDef.inComboBox ?? false,
         label      : fieldDef.label ?? name.replace(/_/g,' '),
         description: fieldDef.description ?? '',
         maxLength  : fieldDef.maxLength ?? 100,
@@ -196,3 +199,12 @@ export const sqlMapping = {
     boolean: sqlTypes.boolean,
     password: sqlTypes.text,
 } satisfies SqlTypeMapping<typeof ssot>;
+
+export const exampleSystem = defineAppSystem({
+    context: myContext,
+    entities: myEntities,
+    entityLabels,
+    authenticationEntity,
+    sqlMapping,
+});
+export type ExampleSystem = typeof exampleSystem;

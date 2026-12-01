@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import express from 'express';
+import {completeCoreField, defineEntities, defineEntity, defineRecord, defineTypes, sqlTypes, withRecords} from 'system-definition';
 import {registerEntityApi} from '../dist/backend/api.js';
-import {myEntities, entityLabels} from '../dist/backend/system.js';
+import {defineAppSystem} from '../dist/backend/app-system.js';
+import {myEntities, entityLabels, exampleSystem} from '../dist/backend/system.js';
 import {browsing} from '../dist/backend/browsing.js';
 import {entityResult} from './helpers/entity-result.mjs';
 import {createAuthentication} from '../dist/backend/auth.js';
-import {appTypeBehaviours} from '../dist/backend/value-types.js';
+import {appTypeBehaviours, baseInputConstraints, baseTypeBehaviours, baseTypeDefs} from '../dist/backend/value-types.js';
 
 const tokens = new Map();
 const fetch = (url, options = {}) => globalThis.fetch(url, {...options,
@@ -16,8 +18,8 @@ const fetch = (url, options = {}) => globalThis.fetch(url, {...options,
 async function startApi(t, query) {
     const app = express();
     const user = {id: 'admin', usuario: 'admin', version_sesion: 'test-version'};
-    const auth = createAuthentication({query: async () => ({rows: [user]})}, 'test-only-secret-with-at-least-32-bytes');
-    registerEntityApi(app, typeof query === 'function' ? {query, connect: async () => { throw new Error('Unexpected transaction'); }} : query, auth);
+    const auth = createAuthentication(exampleSystem, {query: async () => ({rows: [user]})}, 'test-only-secret-with-at-least-32-bytes');
+    registerEntityApi(exampleSystem, app, typeof query === 'function' ? {query, connect: async () => { throw new Error('Unexpected transaction'); }} : query, auth);
     const server = await new Promise(resolve => {
         const listening = app.listen(0, '127.0.0.1', () => resolve(listening));
     });
@@ -67,8 +69,8 @@ test('entity data preserves JSON value types and exposes only display metadata',
             {name: 'obligatoria', label: 'Obligatoria', type: 'boolean', nullable: true, constraints: {minLength: null, maxLength: null}, optionalOnUpdate: false},
         ],
         foreignKeys: [
-            {name: 'plan', entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion']},
-            {name: 'departamento', entity: 'departamentos', fields: {cod_dep: 'cod_dep'}, displayFields: ['cod_dep', 'departamento']},
+            {name: 'plan', entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion'], nameFields: ['descripcion'], comboBoxFields: []},
+            {name: 'departamento', entity: 'departamentos', fields: {cod_dep: 'cod_dep'}, displayFields: ['cod_dep', 'departamento'], nameFields: ['departamento'], comboBoxFields: []},
         ],
         rows: [{cod_mat: 'ALG', cod_dep: 'DM', materia: 'Álgebra', plan: 2026, obligatoria: false}],
     });
@@ -344,4 +346,74 @@ test('bulk delete removes all selected rows in one transaction when unreferenced
     assert.ok(statements.includes('COMMIT'));
     assert.equal(statements.filter(sql => sql.startsWith('DELETE')).length, 1);
     assert.equal(statements.at(-1), 'COMMIT');
+});
+
+test('foreignKeys expose readable isName and inComboBox target fields without leaking private fields', async t => {
+    const types = defineTypes({
+        types: baseTypeDefs,
+        behaviours: baseTypeBehaviours,
+        completeField: (fieldDef, name) => ({
+            ...completeCoreField(fieldDef, name),
+            isName: fieldDef.isName ?? false,
+            inComboBox: fieldDef.inComboBox ?? false,
+            label: fieldDef.label ?? name,
+            description: fieldDef.description ?? '',
+            maxLength: fieldDef.maxLength ?? 100,
+            readable: fieldDef.readable ?? true,
+            visible: fieldDef.visible ?? true,
+            writable: fieldDef.writable ?? true,
+            inputName: fieldDef.inputName ?? name,
+            inputType: fieldDef.inputType ?? fieldDef.type,
+            inputConstraints: baseInputConstraints[fieldDef.inputType ?? fieldDef.type],
+            transform: fieldDef.transform ?? null,
+            onCreate: fieldDef.onCreate ?? null,
+            onUpdate: fieldDef.onUpdate ?? null,
+            onPasswordChange: fieldDef.onPasswordChange ?? null,
+        }),
+    });
+    const user = defineRecord(types, {
+        id: {type: 'text', nullable: false, writable: false, visible: false, onCreate: 'uuid'},
+        usuario: {type: 'text', nullable: false, transform: 'username'},
+        version_sesion: {type: 'text', nullable: false, readable: false, writable: false, onCreate: 'uuid', onUpdate: 'uuid'},
+    });
+    const course = defineRecord(types, {
+        code: {type: 'text'},
+        name: {type: 'text', isName: true},
+        hours: {type: 'integer', inComboBox: true},
+        secret: {type: 'text', readable: false, isName: true, inComboBox: true},
+    });
+    const assignment = defineRecord(types, {
+        id: {type: 'text'},
+        course: {type: 'text'},
+    });
+    const context = withRecords(types, {user, course, assignment});
+    const users = defineEntity(context, {name: 'users', record: 'user', pk: ['id'], uks: {usuario_unico: ['usuario']}});
+    const courses = defineEntity(context, {name: 'courses', record: 'course', pk: ['code']});
+    const assignments = defineEntity(context, {name: 'assignments', record: 'assignment', pk: ['id'], fks: {course: {entity: 'courses', fields: {course: 'code'}}}});
+    const system = defineAppSystem({
+        context,
+        entities: defineEntities({users, courses, assignments}),
+        entityLabels: {users: 'Users', courses: 'Courses', assignments: 'Assignments'},
+        authenticationEntity: 'users',
+        sqlMapping: {text: 'text', integer: 'integer', boolean: 'boolean', posInteger: 'integer', password: 'text'},
+    });
+    const app = express();
+    const sessionUser = {id: 'u1', usuario: 'admin', version_sesion: 'v1'};
+    const auth = createAuthentication(system, {query: async () => ({rows: [sessionUser]})}, 'test-only-secret-with-at-least-32-bytes');
+    registerEntityApi(system, app, {query: async () => entityResult([]), connect: async () => { throw new Error('Unexpected connect'); }}, auth);
+    const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+    t.after(() => new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve())));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const {token} = await auth.issueToken(sessionUser);
+    const response = await globalThis.fetch(`${base}/api/entities/assignments`, {headers: {Authorization: `Bearer ${token}`}});
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.deepEqual(body.foreignKeys, [{
+        name: 'course',
+        entity: 'courses',
+        fields: {course: 'code'},
+        displayFields: ['code', 'name', 'hours'],
+        nameFields: ['name'],
+        comboBoxFields: ['hours'],
+    }]);
 });

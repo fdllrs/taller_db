@@ -1,16 +1,62 @@
 type Value = string | number | boolean | null;
 type Row = Readonly<Record<string, Value>>;
-type Reference = {fields: Readonly<Record<string, string>>; displayFields: readonly string[]};
+export type Reference = {
+    fields: Readonly<Record<string, string>>;
+    displayFields: readonly string[];
+    nameFields?: readonly string[];
+    comboBoxFields?: readonly string[];
+};
 export type ReferenceSource = {reference: Reference; rows: readonly Row[]};
+export type ReferenceOption = {label: string; comboLabel: string; values: Record<string, Value>};
 
-export function referenceOptions(reference: Reference, rows: readonly Row[]) {
+function formatValue(value: Value): string {
+    return value === '' ? '""' : String(value);
+}
+
+function nonEmptyText(row: Row, fields: readonly string[]): string[] {
+    const result: string[] = [];
+    for (const field of fields) {
+        const value = row[field];
+        if (value != null && value !== '') result.push(String(value));
+    }
+    return result;
+}
+
+function resolveNameFields(reference: Reference): readonly string[] {
+    if (reference.nameFields !== undefined) return reference.nameFields;
+    const keys = new Set(Object.values(reference.fields));
+    return reference.displayFields.filter(name => !keys.has(name));
+}
+
+function formatChoiceLabels(
+    reference: Reference,
+    row: Row,
+    keyFields: readonly string[],
+    fallbackCode: string,
+    includeMetadata: boolean,
+): {label: string; comboLabel: string} {
+    if (!includeMetadata) return {label: fallbackCode, comboLabel: fallbackCode};
+    const nameFields = resolveNameFields(reference);
+    const names = nonEmptyText(row, nameFields);
+    const label = names.length > 0 ? names.join(' — ') : fallbackCode;
+    const usedFields = new Set(names.length > 0 ? nameFields : keyFields);
+    const comboFields = (reference.comboBoxFields ?? []).filter(field => !usedFields.has(field));
+    const extras = nonEmptyText(row, comboFields);
+    const comboLabel = extras.length > 0 ? [label, ...extras].join(' — ') : label;
+    return {label, comboLabel};
+}
+
+export function referenceOptions(reference: Reference, rows: readonly Row[]): ReferenceOption[] {
     const keys = [...new Set(Object.values(reference.fields))];
-    const descriptions = reference.displayFields.filter(name => !keys.includes(name));
-    return rows.filter(row => Object.values(reference.fields).every(name => row[name] != null)).map(row => ({
-        label: [...keys.map(name => row[name] === '' ? '""' : String(row[name])),
-            ...descriptions.map(name => row[name]).filter(value => value != null && value !== '')].join(' — '),
-        values: Object.fromEntries(Object.entries(reference.fields).map(([source, target]) => [source, row[target]!])),
-    }));
+    return rows.filter(row => Object.values(reference.fields).every(name => row[name] != null)).map(row => {
+        const code = keys.map(name => formatValue(row[name]!)).join(' — ');
+        const {label, comboLabel} = formatChoiceLabels(reference, row, keys, code, true);
+        return {
+            label,
+            comboLabel,
+            values: Object.fromEntries(Object.entries(reference.fields).map(([source, target]) => [source, row[target]!])),
+        };
+    });
 }
 
 export function createReferenceFields(sources: readonly ReferenceSource[], initial: Row = {}) {
@@ -29,11 +75,27 @@ export function createReferenceFields(sources: readonly ReferenceSource[], initi
     const byField = new Map(groups.flatMap(group => group.fields.map(field => [field, group] as const)));
     type Group = (typeof groups)[number];
     type Relation = (typeof relations)[number];
-    type Choice = {value: Exclude<Value, null>; values: Record<string, Value>; label: string; key: string};
+    type Choice = {value: Exclude<Value, null>; values: Record<string, Value>; label: string; comboLabel: string; key: string};
     type Selection = {values: Readonly<Record<string, Value>>; key: string | null};
     const members = (source: Relation) => groups.filter(group => source.names.includes(group.name));
     const owner = (source: Relation) => members(source).toSorted((left, right) => left.width - right.width).at(-1)!;
     const authorities = (group: Group) => relations.filter(source => source.names.includes(group.name) && source.names.length === group.width);
+    const ancestors = (group: Group): Set<Group> => {
+        const result = new Set<Group>();
+        const queue = [group];
+        while (queue.length) {
+            const current = queue.pop()!;
+            for (const source of authorities(current)) {
+                for (const member of members(source)) {
+                    if (member.width < current.width && !result.has(member)) {
+                        result.add(member);
+                        queue.push(member);
+                    }
+                }
+            }
+        }
+        return result;
+    };
     const connected = (group: Group) => {
         const component = new Set([group]);
         for (let previous = 0; previous !== component.size;) {
@@ -52,12 +114,16 @@ export function createReferenceFields(sources: readonly ReferenceSource[], initi
     const tuple = (source: Relation, row: Row, group: Group) => group.fields.map(field => row[source.reference.fields[field]!]!);
     const choice = (source: Relation, row: Row, group: Group): Choice => {
         const values = tuple(source, row, group);
-        const keyFields = Object.values(source.reference.fields);
-        const descriptions = owner(source) === group ? source.reference.displayFields.filter(field => !keyFields.includes(field)) : [];
-        const labels = descriptions.map(field => row[field]).filter(value => value != null && value !== '');
-        const code = values.map(value => value === '' ? '""' : String(value)).join(' / ');
-        return {value: values[0]!, values: Object.fromEntries(group.fields.map((field, index) => [field, values[index]!])),
-            label: [code, ...labels].join(' — '), key: JSON.stringify([values, labels])};
+        const groupKeyFields = group.fields.map(field => source.reference.fields[field]!);
+        const code = values.map(formatValue).join(' / ');
+        const {label, comboLabel} = formatChoiceLabels(source.reference, row, groupKeyFields, code, owner(source) === group);
+        return {
+            value: values[0]!,
+            values: Object.fromEntries(group.fields.map((field, index) => [field, values[index]!])),
+            label,
+            comboLabel,
+            key: JSON.stringify([values, label, comboLabel]),
+        };
     };
     const optionsFor = (group: Group, selections: Readonly<Record<string, Selection>>): Choice[] => {
         const component = connected(group);
@@ -94,6 +160,15 @@ export function createReferenceFields(sources: readonly ReferenceSource[], initi
         return [...choices.values()];
     };
     const options = (name: string) => optionsFor(byField.get(name)!, selected);
+    const editableOptions = (name: string) => {
+        const group = byField.get(name)!;
+        if (!complete(group, selected[group.name])) return optionsFor(group, selected);
+        const withoutDescendants: Record<string, Selection> = Object.fromEntries(groups.map(other => [
+            other.name,
+            ancestors(other).has(group) ? empty(other) : selected[other.name]!,
+        ]));
+        return optionsFor(group, withoutDescendants);
+    };
     const selection = (name: string): string | null => {
         const group = byField.get(name)!;
         const current = selected[group.name]!;
@@ -103,7 +178,7 @@ export function createReferenceFields(sources: readonly ReferenceSource[], initi
     };
     for (const group of groups) selected[group.name]!.key = selection(group.name);
     return {names, groups, group: (name: string) => byField.get(name), has: (name: string) => byField.has(name),
-        value: (name: string): Value => selected[byField.get(name)!.name]!.values[name]!, selection, options,
+        value: (name: string): Value => selected[byField.get(name)!.name]!.values[name]!, selection, options, editableOptions,
         change(name: string, next: Value, key?: string): void {
             const group = byField.get(name);
             if (!group) throw new Error('La referencia seleccionada no está disponible.');
@@ -117,11 +192,19 @@ export function createReferenceFields(sources: readonly ReferenceSource[], initi
             selected[group.name] = next === null ? empty(group) : {values: [...distinct.values()][0]!.values, key: [...distinct.keys()][0]!};
             const accepted: Record<string, Selection> = {[group.name]: selected[group.name]!};
             const component = connected(group);
+            const groupAncestors = ancestors(group);
             for (const other of groups.filter(other => other !== group && component.has(other)).sort((left, right) => left.width - right.width)) {
                 const current = selected[other.name]!;
-                const compatible = !complete(other, current) || optionsFor(other, accepted).some(option =>
-                    other.fields.every(field => option.values[field] === current.values[field]) && (!current.key || option.key === current.key));
-                selected[other.name] = compatible ? current : empty(other);
+                if (next !== null && groupAncestors.has(other) && !complete(other, current)) {
+                    const compatibleOptions = optionsFor(other, accepted);
+                    selected[other.name] = compatibleOptions.length === 1
+                        ? {values: compatibleOptions[0]!.values, key: compatibleOptions[0]!.key}
+                        : current;
+                } else {
+                    const compatible = !complete(other, current) || optionsFor(other, accepted).some(option =>
+                        other.fields.every(field => option.values[field] === current.values[field]) && (!current.key || option.key === current.key));
+                    selected[other.name] = compatible ? current : empty(other);
+                }
                 accepted[other.name] = selected[other.name]!;
             }
         },

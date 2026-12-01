@@ -1,6 +1,6 @@
 import {createHash, randomBytes, scrypt, timingSafeEqual} from 'node:crypto';
 import {ApiFailure} from './api-errors.js';
-import {appTypeDefs, passwordBehaviour} from './value-types.js';
+import {baseTypeDefs, passwordBehaviour} from './value-types.js';
 
 const options = {N: 32768, r: 8, p: 3, maxmem: 64 * 1024 * 1024};
 const derive = (password: string, salt: string): Promise<Buffer> => new Promise((resolve, reject) => {
@@ -9,7 +9,7 @@ const derive = (password: string, salt: string): Promise<Buffer> => new Promise(
 
 export function readPassword(value: unknown): string {
     if (!passwordBehaviour.check(value)) {
-        throw new ApiFailure(400, `La contraseña debe tener entre ${appTypeDefs.password.minLength} y ${appTypeDefs.password.maxLength} caracteres.`);
+        throw new ApiFailure(400, `La contraseña debe tener entre ${baseTypeDefs.password.minLength} y ${baseTypeDefs.password.maxLength} caracteres.`);
     }
     return value;
 }

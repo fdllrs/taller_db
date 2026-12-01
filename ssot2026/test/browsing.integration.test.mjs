@@ -7,15 +7,16 @@ import {initializeUsers} from '../dist/backend/bootstrap.js';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
 import {registerEntityEvents} from '../dist/backend/entity-events.js';
+import {exampleSystem} from '../dist/backend/system.js';
 import {entityPage} from '../dist/frontend/entity-query.js';
 
 test('hybrid queries, concurrent saves and live events use the real database', {timeout: 60000}, async t => {
     await withTestDatabase(async ({pool}) => {
-        await initializeUsers(pool, {username: 'reader', password: 'integration-reader-password'});
-        const app = express(), auth = createAuthentication(pool, 'integration-query-secret-with-32-bytes');
-        const publish = registerEntityEvents(app, auth);
-        registerAuthApi(app, pool, auth);
-        registerEntityApi(app, pool, auth, publish);
+        await initializeUsers(exampleSystem, pool, {username: 'reader', password: 'integration-reader-password'});
+        const app = express(), auth = createAuthentication(exampleSystem, pool, 'integration-query-secret-with-32-bytes');
+        const publish = registerEntityEvents(exampleSystem, app, auth);
+        registerAuthApi(exampleSystem, app, pool, auth);
+        registerEntityApi(exampleSystem, app, pool, auth, publish);
         const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
         const base = `http://127.0.0.1:${server.address().port}`;
         const user = (await pool.query('SELECT id, usuario, version_sesion FROM ssot.usuarios')).rows[0];

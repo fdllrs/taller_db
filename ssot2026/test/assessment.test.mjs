@@ -19,7 +19,8 @@ test('assessment reports live schema differences without changing schema or data
         assert.ok(!empty.differences.some(diff => diff.path.length === 1 && diff.path[0] === 'schemas'));
         assert.ok(empty.differences.some(diff => diff.change === 'add'));
         for (const statement of value(generateCreate(expected)).statements) await handle.session.query(statement.text, statement.values);
-        await handle.session.query("INSERT INTO ssot.materias (materia, obligatoria) VALUES ('Keep this row', false)", []);
+        await handle.session.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('DC', 'Computación')", []);
+        await handle.session.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia, obligatoria) VALUES ('ALG', 'DC', 'Keep this row', false)", []);
         assert.deepEqual(value(await assessSchema(system, schema, handle.session)), {equal: true, differences: []});
         const absent = value(await assessSchema(system, 'missing_schema', handle.session));
         assert.ok(absent.differences.some(diff => diff.path.length === 1 && diff.path[0] === 'schemas'));
@@ -34,11 +35,11 @@ test('assessment reports live schema differences without changing schema or data
         assert.equal(missing.differences.find(diff => diff.path.at(-1) === 'notes').impact, 'preserving');
         assert.equal((await handle.session.query("SELECT count(*)::int AS count FROM information_schema.columns WHERE table_schema = $1 AND column_name = 'notes'", [schema])).rows[0].count, 0);
 
-        target.entities.materias.fields.cod_mat.nullable = false;
-        target.records.materia.cod_mat.nullable = false;
+        target.entities.materias.fields.plan.nullable = false;
+        target.records.materia.plan.nullable = false;
         const required = value(await assessSchema(value(decodeSqlSsot(target, sqlMapping)), schema, handle.session));
-        assert.ok(required.differences.some(diff => diff.path.includes('cod_mat') && diff.path.at(-1) === 'nullable' && diff.impact === 'requiresDataCheck'));
-        assert.equal((await handle.session.query('SELECT cod_mat FROM ssot.materias', [])).rows[0].cod_mat, null);
+        assert.ok(required.differences.some(diff => diff.path.includes('plan') && diff.path.at(-1) === 'nullable' && diff.impact === 'requiresDataCheck'));
+        assert.equal((await handle.session.query('SELECT plan FROM ssot.materias', [])).rows[0].plan, null);
 
         await handle.session.query('ALTER TABLE ssot.materias ADD COLUMN extra integer', []);
         await handle.session.query('ALTER TABLE ssot.materias ALTER COLUMN obligatoria SET NOT NULL', []);
@@ -65,12 +66,13 @@ test('generated SQL preserves a rename and stages the required-field change arou
     try {
         const current = value(projectSsotSchema(system, schema));
         for (const statement of value(generateCreate(current)).statements) await handle.session.query(statement.text, statement.values);
-        await handle.session.query("INSERT INTO ssot.materias (materia, cod_mat) VALUES ('kept', null)", []);
-        await handle.session.query("ALTER TABLE ssot.materias ALTER COLUMN cod_mat SET DEFAULT 'pending'", []);
-        current.objects.find(object => object.kind === 'column' && object.identity.name === 'cod_mat').defaultExpression = "'pending'::text";
+        await handle.session.query("INSERT INTO ssot.departamentos (cod_dep, departamento) VALUES ('DC', 'Computación')", []);
+        await handle.session.query("INSERT INTO ssot.materias (cod_mat, cod_dep, materia) VALUES ('ALG', 'DC', null)", []);
+        await handle.session.query("ALTER TABLE ssot.materias ALTER COLUMN materia SET DEFAULT 'pending'", []);
+        current.objects.find(object => object.kind === 'column' && object.identity.parentName === 'materias' && object.identity.name === 'materia').defaultExpression = "'pending'::text";
         const target = structuredClone(ssot);
-        delete target.entities.materias.fields.cod_mat;
-        delete target.records.materia.cod_mat;
+        delete target.entities.materias.fields.materia;
+        delete target.records.materia.materia;
         target.entities.materias.fields.notes = myRecords.completeField({type: 'text', nullable: false}, 'notes');
         target.records.materia.notes = target.entities.materias.fields.notes;
         const changed = value(decodeSqlSsot(target, {...sqlMapping, text: sqlTypes.varchar}));
@@ -78,7 +80,7 @@ test('generated SQL preserves a rename and stages the required-field change arou
             to: {systemId: ssot.systemId, releaseId: 'after', releaseHash: '2'.repeat(64)},
             fromSnapshotHash: '3'.repeat(64), toSnapshotHash: '4'.repeat(64), fromPersistenceHash: '5'.repeat(64), toPersistenceHash: '6'.repeat(64)};
         const changes = value(inferStructureChanges(base, current, value(projectSsotSchema(changed, schema)), [
-            {before: {side: 'from', entity: 'materias', field: 'cod_mat'}, after: {side: 'to', entity: 'materias', field: 'notes'}},
+            {before: {side: 'from', entity: 'materias', field: 'materia'}, after: {side: 'to', entity: 'materias', field: 'notes'}},
         ]));
         const statements = value(generateMigrationSql(changes, current, changed, schema, [{side: 'to', entity: 'materias', field: 'notes'}]));
         for (const statement of statements.filter(statement => statement.order < 50)) await handle.session.query(statement.text, []);
@@ -86,7 +88,7 @@ test('generated SQL preserves a rename and stages the required-field change arou
         await handle.session.query("UPDATE ssot.materias SET notes = 'filled' WHERE notes IS NULL", []);
         for (const statement of statements.filter(statement => statement.order >= 50)) await handle.session.query(statement.text, []);
         assert.deepEqual(value(await assessSchema(changed, schema, handle.session)), {equal: true, differences: []});
-        assert.deepEqual((await handle.session.query('SELECT materia, notes FROM ssot.materias', [])).rows, [{materia: 'kept', notes: 'filled'}]);
+        assert.deepEqual((await handle.session.query('SELECT cod_mat, cod_dep, notes FROM ssot.materias', [])).rows, [{cod_mat: 'ALG', cod_dep: 'DC', notes: 'filled'}]);
     } finally {value(await scratch.destroy(handle));}
 });
 

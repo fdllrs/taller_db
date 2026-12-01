@@ -2,39 +2,67 @@ import express, {type Express, type RequestHandler, type Response} from 'express
 import type {Pool} from 'pg';
 import {jwtVerify, SignJWT} from 'jose';
 import {randomUUID} from 'node:crypto';
-import {entitySql} from './entity-sql.js';
-import {authenticationEntity} from './system.js';
+import {quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
+import {
+    resolveAdministrators,
+    resolveAuthEntity,
+    systemSchema,
+    type AppSystem,
+    type AuthCredentialRow,
+    type AuthCredentialSystem,
+    type AuthSessionRow,
+    type AuthSessionSystem,
+} from './app-system.js';
+import {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 import {ApiFailure, apiErrorHandler, readObject} from './api-errors.js';
 import {createRecoveryCodes, hashPassword, hashRecoveryCode, readPassword, readUsername, verifyPassword} from './credentials.js';
-import type {AuthenticatedUser, LoginResponse, RecoveryCodesResponse, StoredRow} from './api-contract.js';
+import type {AuthenticatedUser, LoginResponse, RecoveryCodesResponse} from './browser-contract.js';
 
-const users = entitySql(authenticationEntity);
-const column = users.column;
-const session = users.select('id', 'usuario', 'version_sesion');
-const credentials = users.select(...session.fields, 'contrasena_hash');
-const passwordHash = users.select('contrasena_hash');
-type UserSession = Pick<StoredRow<typeof authenticationEntity>, typeof session.fields[number]>;
 const publicUser = ({id, usuario}: AuthenticatedUser): AuthenticatedUser => ({id, usuario});
+
 export function principal(res: Response): AuthenticatedUser {
     const user = res.locals['user'] as AuthenticatedUser | undefined;
-    if (!user) throw new ApiFailure(401, 'Iniciá sesión para continuar.');
+    if (!user) throw new ApiFailure(401, 'Iniciá sesión para continuar.', [], 'sin_sesion');
     return user;
 }
 
-export function createAuthentication(pool: Pick<Pool, 'query'>, secret = process.env['JWT_SECRET'] ?? '') {
+export type Authentication = {
+    issueToken: (user: AuthSessionRow) => Promise<LoginResponse>;
+    requireUser: RequestHandler;
+    requireAdmin: RequestHandler;
+};
+
+export function requireUser(auth: Authentication): RequestHandler {
+    return auth.requireUser;
+}
+
+export function requireAdmin(auth: Authentication): RequestHandler {
+    return auth.requireAdmin;
+}
+
+export function createAuthentication<S extends AppSystem>(
+    system: S & AuthSessionSystem<S>,
+    pool: Pick<Pool, 'query'>,
+    secret = process.env['JWT_SECRET'] ?? '',
+): Authentication {
+    const entity = resolveAuthEntity(system, ['id', 'usuario', 'version_sesion']);
+    const administrators = resolveAdministrators(system);
     if (Buffer.byteLength(secret) < 32) throw new Error('JWT_SECRET debe contener al menos 32 bytes aleatorios.');
+    const schema = systemSchema(system);
+    const table = entityTable(entity.name, schema);
+    const adminTable = administrators ? entityTable(administrators.entity.name, schema) : null;
     const key = new TextEncoder().encode(secret);
     const issuer = 'ssot2026', audience = 'ssot2026-api';
     const expiresIn = 24 * 60 * 60;
-    async function issueToken(user: UserSession): Promise<LoginResponse> {
+    async function issueToken(user: AuthSessionRow): Promise<LoginResponse> {
         const token = await new SignJWT({ver: user.version_sesion})
             .setProtectedHeader({alg: 'HS256', typ: 'JWT'}).setSubject(user.id)
             .setIssuer(issuer).setAudience(audience).setIssuedAt().setExpirationTime(`${expiresIn}s`).sign(key);
         return {token, expiresIn, user: publicUser(user)};
     }
-    const requireUser: RequestHandler = async (req, res, next) => {
+    const requireUserMiddleware: RequestHandler = async (req, res, next) => {
         const token = /^Bearer ([A-Za-z0-9_.-]+)$/.exec(req.headers.authorization ?? '')?.[1];
-        if (!token) throw new ApiFailure(401, 'Iniciá sesión para continuar.');
+        if (!token) throw new ApiFailure(401, 'Iniciá sesión para continuar.', [], 'sin_sesion');
         let identity;
         try {
             const {payload} = await jwtVerify(token, key, {
@@ -44,18 +72,33 @@ export function createAuthentication(pool: Pick<Pool, 'query'>, secret = process
             identity = {id: payload.sub, version: payload['ver']};
             res.locals['expiresAt'] = payload.exp! * 1000;
         } catch {
-            throw new ApiFailure(401, 'La sesión venció o no es válida.');
+            throw new ApiFailure(401, 'La sesión venció o no es válida.', [], 'sin_sesion');
         }
-        const {rows} = await session.query(pool, `WHERE ${column('id')} = $1`, [identity.id]);
+        const {rows} = await pool.query<AuthSessionRow>(
+            `SELECT ${quote('id')}, ${quote('usuario')}, ${quote('version_sesion')} FROM ${table} WHERE ${quote('id')} = $1`,
+            [identity.id],
+        );
         const user = rows[0];
-        if (!user || user.version_sesion !== identity.version) throw new ApiFailure(401, 'La sesión venció o no es válida.');
+        if (!user || user.version_sesion !== identity.version) throw new ApiFailure(401, 'La sesión venció o no es válida.', [], 'sin_sesion');
         res.locals['user'] = publicUser(user);
         res.setHeader('Cache-Control', 'no-store');
         next();
     };
-    return {issueToken, requireUser};
+    const requireAdminMiddleware: RequestHandler = async (_req, res, next) => {
+        const user = principal(res);
+        if (!administrators || !adminTable) {
+            next();
+            return;
+        }
+        const {rows} = await pool.query(
+            `SELECT 1 FROM ${adminTable} WHERE ${quote(administrators.userColumn)} = $1 LIMIT 1`,
+            [user.usuario],
+        );
+        if (!rows.length) throw new ApiFailure(403, 'No tenés permiso para acceder a este recurso.', [], 'no_autorizado');
+        next();
+    };
+    return {issueToken, requireUser: requireUserMiddleware, requireAdmin: requireAdminMiddleware};
 }
-export type Authentication = ReturnType<typeof createAuthentication>;
 
 // Per-process limit; Express uses the socket IP unless a trusted proxy is explicitly configured.
 function authenticationLimit(): RequestHandler {
@@ -75,11 +118,39 @@ function authenticationLimit(): RequestHandler {
     };
 }
 
-export function registerAuthApi(app: Express, pool: Pick<Pool, 'query'>, auth: Authentication): void {
+export function registerAuthApi<S extends AppSystem>(
+    system: S & AuthCredentialSystem<S>,
+    app: Express,
+    pool: Pick<Pool, 'query'>,
+    auth: Authentication,
+): void {
+    const entity = resolveAuthEntity(system, ['id', 'usuario', 'version_sesion', 'contrasena_hash', 'recuperacion_hashes']);
+    const schema = systemSchema(system);
+    const table = entityTable(entity.name, schema);
     const router = express.Router();
     router.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
     router.use(express.json({limit: '8kb'}));
     const limit = authenticationLimit();
+    if (system.publicRegistration) {
+        router.post('/register', limit, async (req, res) => {
+            const body = readObject(req.body, ['usuario', 'contrasena']);
+            const row = await prepareEntityWrite(system.context, entity, body, 'create');
+            try {
+                await insertPreparedRow(pool, entity, row, schema);
+            } catch (error) {
+                if (error instanceof Error && 'code' in error && String(error.code) === '23505') {
+                    throw new ApiFailure(409, 'Ese nombre de usuario ya está en uso.', [], 'usuario_existente');
+                }
+                throw error;
+            }
+            const session = await auth.issueToken({
+                id: String(row['id']),
+                usuario: String(row['usuario']),
+                version_sesion: String(row['version_sesion']),
+            });
+            res.status(201).json(session);
+        });
+    }
     router.post('/login', limit, async (req, res) => {
         const body = readObject(req.body, ['usuario', 'contrasena']);
         const invalidCredentials = 'No existe usuario con esas credenciales.';
@@ -91,7 +162,10 @@ export function registerAuthApi(app: Express, pool: Pick<Pool, 'query'>, auth: A
             if (!(error instanceof ApiFailure)) throw error;
             throw new ApiFailure(401, invalidCredentials);
         }
-        const {rows} = await credentials.query(pool, `WHERE ${column('usuario')} = $1`, [usuario]);
+        const {rows} = await pool.query<Pick<AuthCredentialRow, 'id' | 'usuario' | 'version_sesion' | 'contrasena_hash'>>(
+            `SELECT ${quote('id')}, ${quote('usuario')}, ${quote('version_sesion')}, ${quote('contrasena_hash')} FROM ${table} WHERE ${quote('usuario')} = $1`,
+            [usuario],
+        );
         const user = rows[0];
         const verified = await verifyPassword(password, user?.contrasena_hash);
         if (!verified || !user) throw new ApiFailure(401, invalidCredentials);
@@ -106,15 +180,15 @@ export function registerAuthApi(app: Express, pool: Pick<Pool, 'query'>, auth: A
         const password = await hashPassword(readPassword(body['contrasena']));
         const recovery = createRecoveryCodes();
         // One atomic update consumes the previous set and revokes every existing JWT.
-        const result = await pool.query(`UPDATE ${users.table} SET ${column('contrasena_hash')} = $1, ${column('recuperacion_hashes')} = $2, ${column('version_sesion')} = $3
-            WHERE ${column('usuario')} = $4 AND ${column('recuperacion_hashes')}::jsonb ? $5 RETURNING ${column('id')}`,
+        const result = await pool.query(`UPDATE ${table} SET ${quote('contrasena_hash')} = $1, ${quote('recuperacion_hashes')} = $2, ${quote('version_sesion')} = $3
+            WHERE ${quote('usuario')} = $4 AND ${quote('recuperacion_hashes')}::jsonb ? $5 RETURNING ${quote('id')}`,
         [password, recovery.hashes, randomUUID(), usuario, hashRecoveryCode(body['codigo'])]);
         if (!result.rowCount) throw new ApiFailure(401, 'Usuario o código de recuperación incorrectos.');
         res.json({codes: recovery.codes} satisfies RecoveryCodesResponse);
     });
     router.get('/me', auth.requireUser, (_req, res) => { res.json(principal(res)); });
     router.post('/logout', auth.requireUser, async (_req, res) => {
-        await pool.query(`UPDATE ${users.table} SET ${column('version_sesion')} = $1 WHERE ${column('id')} = $2`, [randomUUID(), principal(res).id]);
+        await pool.query(`UPDATE ${table} SET ${quote('version_sesion')} = $1 WHERE ${quote('id')} = $2`, [randomUUID(), principal(res).id]);
         res.sendStatus(204);
     });
     router.post('/password', auth.requireUser, limit, async (req, res) => {
@@ -122,12 +196,15 @@ export function registerAuthApi(app: Express, pool: Pick<Pool, 'query'>, auth: A
         const currentPassword = readPassword(body['contrasenaActual']);
         const password = readPassword(body['contrasena']);
         const id = principal(res).id;
-        const {rows} = await passwordHash.query(pool, `WHERE ${column('id')} = $1`, [id]);
+        const {rows} = await pool.query<Pick<AuthCredentialRow, 'contrasena_hash'>>(
+            `SELECT ${quote('contrasena_hash')} FROM ${table} WHERE ${quote('id')} = $1`,
+            [id],
+        );
         const previous = rows[0]?.contrasena_hash;
         if (!await verifyPassword(currentPassword, previous) || !previous) throw new ApiFailure(401, 'Contraseña actual incorrecta.');
         const recovery = createRecoveryCodes();
-        const result = await pool.query(`UPDATE ${users.table} SET ${column('contrasena_hash')} = $1, ${column('recuperacion_hashes')} = $2, ${column('version_sesion')} = $3
-            WHERE ${column('id')} = $4 AND ${column('contrasena_hash')} = $5`, [await hashPassword(password), recovery.hashes, randomUUID(), id, previous]);
+        const result = await pool.query(`UPDATE ${table} SET ${quote('contrasena_hash')} = $1, ${quote('recuperacion_hashes')} = $2, ${quote('version_sesion')} = $3
+            WHERE ${quote('id')} = $4 AND ${quote('contrasena_hash')} = $5`, [await hashPassword(password), recovery.hashes, randomUUID(), id, previous]);
         if (!result.rowCount) throw new ApiFailure(409, 'La cuenta cambió. Volvé a iniciar sesión.');
         res.json({codes: recovery.codes} satisfies RecoveryCodesResponse);
     });
@@ -135,11 +212,14 @@ export function registerAuthApi(app: Express, pool: Pick<Pool, 'query'>, auth: A
         const body = readObject(req.body, ['contrasena']);
         const password = readPassword(body['contrasena']);
         const id = principal(res).id;
-        const {rows} = await passwordHash.query(pool, `WHERE ${column('id')} = $1`, [id]);
+        const {rows} = await pool.query<Pick<AuthCredentialRow, 'contrasena_hash'>>(
+            `SELECT ${quote('contrasena_hash')} FROM ${table} WHERE ${quote('id')} = $1`,
+            [id],
+        );
         const previous = rows[0]?.contrasena_hash;
         if (!await verifyPassword(password, previous) || !previous) throw new ApiFailure(401, 'Contraseña actual incorrecta.');
         const recovery = createRecoveryCodes();
-        const result = await pool.query(`UPDATE ${users.table} SET ${column('recuperacion_hashes')} = $1 WHERE ${column('id')} = $2 AND ${column('contrasena_hash')} = $3`, [recovery.hashes, id, previous]);
+        const result = await pool.query(`UPDATE ${table} SET ${quote('recuperacion_hashes')} = $1 WHERE ${quote('id')} = $2 AND ${quote('contrasena_hash')} = $3`, [recovery.hashes, id, previous]);
         if (!result.rowCount) throw new ApiFailure(409, 'La cuenta cambió. Volvé a iniciar sesión.');
         res.json({codes: recovery.codes} satisfies RecoveryCodesResponse);
     });

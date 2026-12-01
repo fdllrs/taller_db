@@ -1,20 +1,21 @@
 import type {Pool} from 'pg';
 import {entitySql} from '../src/backend/entity-sql.js';
 import type {StoredRow} from '../src/backend/api-contract.js';
+import {exampleSystem, type ExampleSystem} from '../src/backend/system.js';
 
 type Assert<T extends true> = T;
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
 declare const db: Pool;
 
-const users = entitySql('usuarios');
+const users = entitySql(exampleSystem, 'usuarios');
 const credentials = users.select('usuario', 'contrasena_hash');
 const result = credentials.query(db, `WHERE ${users.column('id')} = $1`, ['id']);
 type Selected = Awaited<typeof result>['rows'][number];
-export type SelectionMatchesSsot = Assert<Equal<Selected, Pick<StoredRow<'usuarios'>, 'usuario' | 'contrasena_hash'>>>;
+export type SelectionMatchesSsot = Assert<Equal<Selected, Pick<StoredRow<ExampleSystem, 'usuarios'>, 'usuario' | 'contrasena_hash'>>>;
 // @ts-expect-error Results contain only the columns selected by this query.
 export type NotSelected = Selected['version_sesion'];
 // @ts-expect-error Unknown entities cannot be used in static backend queries.
-entitySql('missing-table');
+entitySql(exampleSystem, 'missing-table');
 // @ts-expect-error A removed or misspelled field must fail compilation.
 users.select('password_hash');
 // @ts-expect-error Fields from other entities cannot enter a selection.
@@ -27,7 +28,7 @@ declare const uncheckedName: string;
 // @ts-expect-error An unchecked runtime string cannot become a SQL column.
 users.column(uncheckedName);
 
-const plans = entitySql('planes').select('plan', 'descripcion');
+const plans = entitySql(exampleSystem, 'planes').select('plan', 'descripcion');
 const planResult = plans.query(db);
 type Plan = Awaited<typeof planResult>['rows'][number];
 export type KeyIsRequired = Assert<Equal<Plan['plan'], number>>;

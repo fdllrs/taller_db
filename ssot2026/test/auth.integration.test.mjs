@@ -6,7 +6,7 @@ import {readFile} from 'node:fs/promises';
 import {Pool} from 'pg';
 import {assessSchema, createPostgresScratch, decodeSqlSsot, generateCreate, projectSsotSchema, quotePgIdentifier as quote} from '@system-definition/postgres-migrations';
 import {databaseConfig, databaseSettings} from '../dist/backend/database.js';
-import {ssot, sqlMapping} from '../dist/backend/system.js';
+import {exampleSystem, ssot, sqlMapping} from '../dist/backend/system.js';
 import {createAuthentication, registerAuthApi} from '../dist/backend/auth.js';
 import {registerEntityApi} from '../dist/backend/api.js';
 import {initializeUsers} from '../dist/backend/bootstrap.js';
@@ -39,11 +39,11 @@ async function start(t, {initialize = true, legacy = false} = {}) {
         config.connectionString = url.toString();
     }
     pool = new Pool(config);
-    if (initialize) await initializeUsers(pool, {username: 'admin', password});
+    if (initialize) await initializeUsers(exampleSystem, pool, {username: 'admin', password});
     const app = express();
-    const auth = createAuthentication(pool, 'integration-test-secret-with-at-least-32-bytes');
-    registerAuthApi(app, pool, auth);
-    registerEntityApi(app, pool, auth);
+    const auth = createAuthentication(exampleSystem, pool, 'integration-test-secret-with-at-least-32-bytes');
+    registerAuthApi(exampleSystem, app, pool, auth);
+    registerEntityApi(exampleSystem, app, pool, auth);
     server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
     const base = `http://127.0.0.1:${server.address().port}`;
     const request = (path, method = 'GET', body, token) => fetch(base + path, {method,
@@ -70,7 +70,10 @@ test('PostgreSQL: materia FKs accept existing plans and null, and reject missing
     const metadata = await (await send('materias', 'GET')).json();
     const version = versionOf(metadata, key);
     const planVersion = versionOf(await (await send('planes', 'GET')).json(), {plan: 0});
-    assert.deepEqual(metadata.foreignKeys.find(fk => fk.name === 'plan'), {name: 'plan', entity: 'planes', fields: {plan: 'plan'}, displayFields: ['plan', 'descripcion']});
+    assert.deepEqual(metadata.foreignKeys.find(fk => fk.name === 'plan'), {
+        name: 'plan', entity: 'planes', fields: {plan: 'plan'},
+        displayFields: ['plan', 'descripcion'], nameFields: ['descripcion'], comboBoxFields: [],
+    });
     for (const response of [
         await send('materias', 'POST', {...row, cod_mat: 'MISSING', materia: 'Plan inexistente', plan: 2000}),
         await send('materias', 'PUT', {key, row: {...row, plan: 2000}, version}),
@@ -101,17 +104,17 @@ test('PostgreSQL: the FK migration preserves data and rolls back when an existin
 
 test('PostgreSQL: cold start requires configured credentials and initializes once under concurrent starts', async t => {
     const {pool} = await start(t, {initialize: false});
-    await assert.rejects(initializeUsers(pool, {username: undefined, password: undefined}), /AUTH_ADMIN_USERNAME/);
+    await assert.rejects(initializeUsers(exampleSystem, pool, {username: undefined, password: undefined}), /AUTH_ADMIN_USERNAME/);
     assert.equal((await pool.query('SELECT count(*)::integer AS total FROM ssot.usuarios')).rows[0].total, 0);
-    const starts = await Promise.all([1, 2].map(() => initializeUsers(pool, {username: 'ADMIN', password})));
+    const starts = await Promise.all([1, 2].map(() => initializeUsers(exampleSystem, pool, {username: 'ADMIN', password})));
     assert.equal(starts.filter(result => result.created).length, 1);
     assert.equal(starts.find(result => result.created).codes.length, 8);
     const before = (await pool.query('SELECT * FROM ssot.usuarios')).rows;
     assert.equal(before.length, 1);
     assert.equal(before[0].usuario, 'admin');
     assert.equal(await verifyPassword(password, before[0].contrasena_hash), true);
-    assert.deepEqual(await initializeUsers(pool, {username: undefined, password: undefined}), {created: false});
-    assert.deepEqual(await initializeUsers(pool, {username: 'another', password: 'another-initial-password'}), {created: false});
+    assert.deepEqual(await initializeUsers(exampleSystem, pool, {username: undefined, password: undefined}), {created: false});
+    assert.deepEqual(await initializeUsers(exampleSystem, pool, {username: 'another', password: 'another-initial-password'}), {created: false});
     assert.deepEqual((await pool.query('SELECT * FROM ssot.usuarios')).rows, before);
 });
 
@@ -206,6 +209,6 @@ test('PostgreSQL: the incremental migration removes roles/status while preservin
     assert.deepEqual((await pool.query('SELECT * FROM ssot.usuarios')).rows, [row]);
     const target = metadata['states/to.json'];
     assert.deepEqual(value(await assessSchema(value(decodeSqlSsot(target.ssot, target.persistence.representations.postgres)), databaseSettings.database.schema, handle.session)), {equal: true, differences: []});
-    assert.deepEqual(await initializeUsers(pool, {username: undefined, password: undefined}), {created: false});
+    assert.deepEqual(await initializeUsers(exampleSystem, pool, {username: undefined, password: undefined}), {created: false});
     await login('legacy');
 });

@@ -113,6 +113,7 @@ test('padel verify-migrations entrypoint is safe to import and passes on real pa
     );
     assert.equal(safeImport.trim(), 'function function');
 
+    const trackedScratchDatabases = [];
     const result = await verifyPadelMigrations();
     assert.equal(
         result.ok,
@@ -122,9 +123,22 @@ test('padel verify-migrations entrypoint is safe to import and passes on real pa
     assert.equal(result.schema, 'ssot');
     assert.deepEqual(result.upgradeMigrations, ['0001_initial']);
     assert.equal(result.diff, '');
+    assert.equal(result.scratchDatabases.length, 2);
+    trackedScratchDatabases.push(...result.scratchDatabases);
 
     const {stdout} = await execFileAsync(process.execPath, ['./dist/verify-migrations.js']);
     assert.match(stdout, /Migration verification passed for schema "ssot"/);
+
+    const admin = await connectPostgres({...databaseSettings.database, ...databaseSettings.initialUser});
+    try {
+        const leftover = await admin.query(
+            `SELECT datname FROM pg_database WHERE datname = ANY($1::text[])`,
+            [trackedScratchDatabases],
+        );
+        assert.deepEqual(leftover.rows, []);
+    } finally {
+        await admin.close();
+    }
 });
 
 test('padel v1 -> v2 verification via git tag passes on correct migration and fails reporting missing FK, UNIQUE, and CHECK constraints on defective migration', async t => {
@@ -183,6 +197,9 @@ test('padel v1 -> v2 verification via git tag passes on correct migration and fa
     assert.equal(okResult.fromRef, 'v1');
     assert.deepEqual(okResult.sourceMigrations, ['0001_initial']);
     assert.deepEqual(okResult.upgradeMigrations, ['0002_add_zonas_and_horario_check']);
+
+    const trackedScratchDatabases = [...okResult.scratchDatabases];
+    assert.equal(okResult.scratchDatabases.length, 2);
 
     // Also run via padel CLI entrypoint with --from v1 (working tree vs SSOT) and --from v1 --to v2 (tag to tag).
     const cliOk = await execFileAsync(process.execPath, [
@@ -267,15 +284,22 @@ test('padel v1 -> v2 verification via git tag passes on correct migration and fa
         },
     );
 
-    // Verify no orphaned scratch databases were leaked in PostgreSQL (ignore active ones held by parallel tests).
+    const defectiveResult = await verifyPadelMigrations({
+        migrationsDir: defectiveMigDir,
+        fromRef: 'v1',
+        ssotModule: v2SsotModulePath,
+    });
+    assert.equal(defectiveResult.ok, false);
+    assert.equal(defectiveResult.kind, 'diff');
+    assert.equal(defectiveResult.scratchDatabases.length, 2);
+    trackedScratchDatabases.push(...defectiveResult.scratchDatabases);
+
+    // Verify no orphaned scratch databases from these verification runs were leaked in PostgreSQL.
     const admin = await connectPostgres({...databaseSettings.database, ...databaseSettings.initialUser});
     try {
         const leftover = await admin.query(
-            `SELECT d.datname
-             FROM pg_database d
-             WHERE d.datname LIKE 'sd_scratch_%'
-               AND NOT EXISTS (SELECT 1 FROM pg_stat_activity a WHERE a.datname = d.datname)`,
-            [],
+            `SELECT datname FROM pg_database WHERE datname = ANY($1::text[])`,
+            [trackedScratchDatabases],
         );
         assert.deepEqual(leftover.rows, []);
     } finally {

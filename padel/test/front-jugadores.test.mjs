@@ -13,7 +13,7 @@ import {
     createNavWidget,
     isPlainNavigationClick,
     setNavWidgetActive,
-} from '../front-jugadores/dist/nav.js';
+} from '../front-shared/dist/nav.js';
 import {
     ApiRequestError,
     createApiClient,
@@ -1380,7 +1380,9 @@ test('mountSearchFlow renders CTA summary, 3-step search calendar/franja/duratio
         const nightCall = calls.filter(([n]) => n === 'buscar_horarios').at(-1)[1];
         assert.equal(nightCall.hora_desde, '18:00');
         assert.equal(nightCall.hora_hasta, '24:00');
-        assert.equal(container.findAll(n => n.dataset?.searchEmpty !== undefined).length, 1);
+        const emptyNodes = container.findAll(n => n.dataset?.searchEmpty !== undefined);
+        assert.equal(emptyNodes.length, 1);
+        assert.equal(emptyNodes[0].textContent, 'No hay horarios libres. Probá otro horario u otro día.');
         assert.equal(container.findAll(n => n.dataset?.searchChangeDay !== undefined).length, 1);
 
         // Switch to Tarde (12:00..18:00) + 1 h 30 (bloques: 3).

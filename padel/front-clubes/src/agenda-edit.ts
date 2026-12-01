@@ -59,10 +59,9 @@ function isSingleBlockFree(
     reservas: readonly AgendaReserva[],
     cancha: number,
     blockIdx: number,
-    bounds: {readonly openIdx: number; readonly closeIdx: number; readonly afterHora?: string | undefined},
+    bounds: {readonly openIdx: number; readonly closeIdx: number},
 ): boolean {
     if (blockIdx < bounds.openIdx || blockIdx >= bounds.closeIdx) return false;
-    if (bounds.afterHora !== undefined && blockIndexToTime(blockIdx) <= bounds.afterHora) return false;
     for (const r of reservas) {
         if (r.cancha !== cancha) continue;
         const rStart = timeToBlockIndex(r.hora_inicio);
@@ -77,7 +76,7 @@ function isSelectionRangeFree(
     cancha: number,
     lo: number,
     hi: number,
-    bounds: {readonly openIdx: number; readonly closeIdx: number; readonly afterHora?: string | undefined},
+    bounds: {readonly openIdx: number; readonly closeIdx: number},
 ): boolean {
     if (lo === hi) return isSingleBlockFree(reservas, cancha, lo, bounds);
     return isRangeFree(reservas, cancha, lo, hi + 1, bounds);
@@ -140,7 +139,6 @@ export function createAgendaEditHooks(api: ApiClient): AgendaInteractionHooks {
         if (isSelectionRangeFree(drag.ctx.data.reservas, drag.cancha, lo, hi, {
             openIdx: drag.ctx.openIdx,
             closeIdx: drag.ctx.closeIdx,
-            afterHora: drag.ctx.afterHora,
         })) {
             drag.b = nb;
             paintDrag(drag);
@@ -276,7 +274,6 @@ export function createAgendaEditHooks(api: ApiClient): AgendaInteractionHooks {
             if (!ctx.isInWindow || !isSingleBlockFree(ctx.data.reservas, ctx.cancha, ctx.blockIdx, {
                 openIdx: ctx.openIdx,
                 closeIdx: ctx.closeIdx,
-                afterHora: ctx.afterHora,
             })) {
                 return false;
             }

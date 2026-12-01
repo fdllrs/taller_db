@@ -17,6 +17,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts
 COPY tsconfig.json ./
 COPY src ./src
+COPY front-shared ./front-shared
 COPY front-jugadores ./front-jugadores
 COPY front-clubes ./front-clubes
 RUN npm run migration:load

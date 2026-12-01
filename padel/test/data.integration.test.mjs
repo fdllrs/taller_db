@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {loadTabData} from 'ssot2026';
+import {defaultDataDirectory, loadPadelData} from '../dist/load-data.js';
 import {padelSystem} from '../dist/system.js';
 import {fechaBehaviour, horaBloqueBehaviour} from '../dist/types.js';
 import {withPadelDatabase} from './helpers/database.mjs';
@@ -104,5 +105,18 @@ test('loadTabData loads all padel .tab fixtures meeting spec requirements and ro
             [clubes[0].club],
         )).rows[0];
         assert.deepEqual(insertedReserva, {fecha: '2026-12-20', hora_inicio: '19:30'});
+    });
+});
+
+test('loadPadelData with ifEmpty seeds once and skips cleanly when data is already present', async () => {
+    await withPadelDatabase(async ({pool}) => {
+        const first = await loadPadelData(defaultDataDirectory, {pool, ifEmpty: true});
+        assert.ok(first > 0);
+        const provinciasBefore = (await pool.query('SELECT count(*)::int AS total FROM ssot.provincias')).rows[0].total;
+
+        const second = await loadPadelData(defaultDataDirectory, {pool, ifEmpty: true});
+        assert.equal(second, 0);
+        const provinciasAfter = (await pool.query('SELECT count(*)::int AS total FROM ssot.provincias')).rows[0].total;
+        assert.equal(provinciasAfter, provinciasBefore);
     });
 });

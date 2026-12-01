@@ -43,6 +43,7 @@ test('diffCanonicalSql reports identical canonical dumps with empty diff and uni
     assert.match(mismatch.diff, /^-    ADD CONSTRAINT items_name_key UNIQUE \(name\);$/m);
 });
 
+import {connectPostgres} from '@system-definition/postgres-migrations';
 import {decodeSqlSsot} from '@system-definition/postgres-migrations';
 import {databaseSettings} from '../dist/backend/database.js';
 import {ssot, sqlMapping} from '../dist/backend/system.js';
@@ -62,6 +63,18 @@ test('verifyMigrations passes on ssot2026 migrations vs clean SSOT (requiring --
     assert.equal(result.ok, true, result.ok ? '' : `${result.kind}: ${result.message}\n${result.kind === 'diff' ? result.diff : (result.details ?? '')}`);
     assert.equal(result.diff, '');
     assert.equal(result.cleanSource, 'ssot');
+    assert.equal(result.scratchDatabases.length, 2);
+
+    const admin = await connectPostgres({...databaseSettings.database, ...databaseSettings.initialUser});
+    try {
+        const leftover = await admin.query(
+            `SELECT datname FROM pg_database WHERE datname = ANY($1::text[])`,
+            [result.scratchDatabases],
+        );
+        assert.deepEqual(leftover.rows, []);
+    } finally {
+        await admin.close();
+    }
 });
 
 test('verifyMigrations fails and reports the exact missing constraint when clean N+1 SSOT has a constraint omitted by migrations', async () => {

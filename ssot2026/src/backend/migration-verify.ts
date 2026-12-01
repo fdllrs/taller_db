@@ -75,6 +75,7 @@ export type MigrationVerificationResult =
         readonly cleanCanonical: string;
         readonly migratedCanonical: string;
         readonly diff: '';
+        readonly scratchDatabases: readonly string[];
     }
     | {
         readonly ok: false;
@@ -89,12 +90,14 @@ export type MigrationVerificationResult =
         readonly migratedCanonical: string;
         readonly diff: string;
         readonly message: string;
+        readonly scratchDatabases: readonly string[];
     }
     | {
         readonly ok: false;
         readonly kind: 'config' | 'execution';
         readonly message: string;
         readonly details?: string;
+        readonly scratchDatabases: readonly string[];
     };
 
 type DiffOp = {
@@ -554,12 +557,14 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
     const {schema} = options.databaseSettings.database;
     const cleanSource: CleanBaselineSource = options.cleanSource
         ?? (options.targetSsot !== undefined || options.ssotModule !== undefined ? 'ssot' : 'catalog-state');
+    const scratchDatabases: string[] = [];
 
     if (cleanSource === 'ssot' && options.targetSsot === undefined && options.ssotModule === undefined) {
         return {
             ok: false,
             kind: 'config',
             message: 'cleanSource="ssot" requires either targetSsot or ssotModule.',
+            scratchDatabases,
         };
     }
 
@@ -572,6 +577,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                 kind: 'config',
                 message: `Failed to load SSOT module "${options.ssotModule}".`,
                 details: formatProblems(loaded.problems),
+                scratchDatabases,
             };
         }
         resolvedTargetSsot = loaded.value;
@@ -602,6 +608,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     kind: 'config',
                     message: gitRootResult.message,
                     ...(gitRootResult.details !== undefined ? {details: gitRootResult.details} : {}),
+                    scratchDatabases,
                 };
             }
 
@@ -612,7 +619,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     options.fromMigrationsPath,
                 );
                 if (!subpathResult.ok) {
-                    return {ok: false, kind: 'config', message: subpathResult.message};
+                    return {ok: false, kind: 'config', message: subpathResult.message, scratchDatabases};
                 }
                 const extracted = await extractGitRefDirectory({
                     repoRoot: gitRootResult.repoRoot,
@@ -623,7 +630,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     gitBin,
                     tarBin,
                 });
-                if (!extracted.ok) return extracted;
+                if (!extracted.ok) return {...extracted, scratchDatabases};
                 fromMigrationsDir = extracted.directory;
             }
 
@@ -634,7 +641,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     options.toMigrationsPath,
                 );
                 if (!subpathResult.ok) {
-                    return {ok: false, kind: 'config', message: subpathResult.message};
+                    return {ok: false, kind: 'config', message: subpathResult.message, scratchDatabases};
                 }
                 const extracted = await extractGitRefDirectory({
                     repoRoot: gitRootResult.repoRoot,
@@ -645,7 +652,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     gitBin,
                     tarBin,
                 });
-                if (!extracted.ok) return extracted;
+                if (!extracted.ok) return {...extracted, scratchDatabases};
                 toMigrationsDir = extracted.directory;
             }
         }
@@ -657,9 +664,11 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                 kind: 'execution',
                 message: 'Failed to create scratch database for migrated schema.',
                 details: formatProblems(createdMigrated.problems),
+                scratchDatabases,
             };
         }
         migratedHandle = createdMigrated.value;
+        scratchDatabases.push(migratedHandle.id);
 
         const migratedSettings = settingsForScratchDatabase(options.databaseSettings, migratedHandle.id);
         let sourceMigrations: readonly string[] = [];
@@ -676,6 +685,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     kind: 'execution',
                     message: appliedSource.message,
                     details: appliedSource.details,
+                    scratchDatabases,
                 };
             }
             sourceMigrations = appliedSource.appliedIds;
@@ -692,6 +702,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                 kind: 'execution',
                 message: appliedTarget.message,
                 details: appliedTarget.details,
+                scratchDatabases,
             };
         }
         const sourceSet = new Set(sourceMigrations);
@@ -704,9 +715,11 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                 kind: 'execution',
                 message: 'Failed to create scratch database for clean N+1 schema.',
                 details: formatProblems(createdClean.problems),
+                scratchDatabases,
             };
         }
         cleanHandle = createdClean.value;
+        scratchDatabases.push(cleanHandle.id);
 
         if (cleanSource === 'ssot') {
             const provisioned = await createCleanFromSsot(cleanHandle, resolvedTargetSsot!, schema);
@@ -716,6 +729,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     kind: 'execution',
                     message: provisioned.message,
                     details: provisioned.details,
+                    scratchDatabases,
                 };
             }
         } else if (cleanSource === 'catalog-state') {
@@ -726,6 +740,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     kind: 'execution',
                     message: `Failed to read target migration catalog at "${toMigrationsDir}".`,
                     details: formatProblems(catalogResult.problems),
+                    scratchDatabases,
                 };
             }
             const targetState = await readCatalogState(
@@ -739,6 +754,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     kind: 'execution',
                     message: 'Failed to read target release state from migration catalog.',
                     details: formatProblems(targetState.problems),
+                    scratchDatabases,
                 };
             }
             const provisioned = await createCleanFromSsot(cleanHandle, targetState.value, schema);
@@ -748,6 +764,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     kind: 'execution',
                     message: provisioned.message,
                     details: provisioned.details,
+                    scratchDatabases,
                 };
             }
         } else {
@@ -759,6 +776,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                     kind: 'execution',
                     message: appliedClean.message,
                     details: appliedClean.details,
+                    scratchDatabases,
                 };
             }
         }
@@ -813,6 +831,7 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
                 migratedCanonical,
                 diff: compared.diff,
                 message: `Schema mismatch detected between ${expectedLabel} and ${actualLabel}.`,
+                scratchDatabases,
             };
         }
 
@@ -827,12 +846,14 @@ export async function verifyMigrations(options: VerifyMigrationsOptions): Promis
             cleanCanonical,
             migratedCanonical,
             diff: '',
+            scratchDatabases,
         };
     } catch (error) {
         return {
             ok: false,
             kind: 'execution',
             message: error instanceof Error ? error.message : String(error),
+            scratchDatabases,
         };
     } finally {
         await destroyScratch(migratedScratch, migratedHandle, cleanupErrors);

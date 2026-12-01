@@ -27,7 +27,6 @@ export type SlotPointerContext = {
     readonly hora: string;
     readonly openIdx: number;
     readonly closeIdx: number;
-    readonly afterHora: string | undefined;
     readonly isInWindow?: boolean;
     readonly data: AgendaResult;
     readonly columnElements: ReadonlyMap<number, HTMLElement>;
@@ -41,7 +40,6 @@ export type ReservationSelectContext = {
     readonly reserva: AgendaReserva;
     readonly openIdx: number;
     readonly closeIdx: number;
-    readonly afterHora: string | undefined;
     readonly data: AgendaResult;
     readonly columnEl: HTMLElement;
     readonly rerender: () => void;
@@ -99,7 +97,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
         render(container: HTMLElement, context: ClubViewContext) {
             const controller = new AbortController();
             const {signal} = controller;
-            const {api, activeClub, activeFecha, clock, createNav, navigate} = context;
+            const {api, activeClub, activeFecha, window: windowRange, createNav, navigate} = context;
 
             let agendaData: AgendaResult | null = null;
             let loadError = '';
@@ -108,8 +106,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
             let focusInputOnRender = false;
             const columnElements = new Map<number, HTMLElement>();
 
-            const isInWindow = activeFecha >= clock.desde && activeFecha <= clock.hasta;
-            const afterHora = activeFecha === clock.desde ? clock.horaActual : undefined;
+            const isInWindow = activeFecha >= windowRange.desde && activeFecha <= windowRange.hasta;
 
             const modalOverlayHost = document.createElement('div');
             modalOverlayHost.dataset['agendaModalHost'] = '';
@@ -167,7 +164,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                 fechaSpan.className = 'e-head-fecha';
                 fechaSpan.dataset['agendaFecha'] = activeFecha;
                 fechaSpan.textContent = formatFechaLarga(activeFecha);
-                if (activeFecha === clock.desde) {
+                if (activeFecha === windowRange.desde) {
                     const hoyTag = document.createElement('em');
                     hoyTag.className = 'e-tag';
                     hoyTag.textContent = 'Hoy';
@@ -191,12 +188,12 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                         onNavigate: href => navigate(href),
                     }),
                     createNav({
-                        href: vistaHref('agenda', {club: activeClub.club, fecha: clock.desde}),
-                        label: `Hoy (${formatFechaCorta(clock.desde)})`,
-                        ariaLabel: `Hoy: ${formatFechaLarga(clock.desde)}`,
-                        active: activeFecha === clock.desde,
+                        href: vistaHref('agenda', {club: activeClub.club, fecha: windowRange.desde}),
+                        label: `Hoy (${formatFechaCorta(windowRange.desde)})`,
+                        ariaLabel: `Hoy: ${formatFechaLarga(windowRange.desde)}`,
+                        active: activeFecha === windowRange.desde,
                         className: 'e-nav-pill',
-                        dataset: {dayToday: clock.desde},
+                        dataset: {dayToday: windowRange.desde},
                         onNavigate: href => navigate(href),
                     }),
                     createNav({
@@ -385,7 +382,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                         cancha,
                         blockIdx,
                         blockIdx + defaultDur,
-                        {openIdx, closeIdx, afterHora},
+                        {openIdx, closeIdx},
                     );
                     modal = {
                         cancha,
@@ -437,7 +434,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                         const hora = blockIndexToTime(idx);
                         const slot = document.createElement('div');
                         const isHour = idx % 2 === 0;
-                        const isPast = !isInWindow || (afterHora !== undefined && hora <= afterHora);
+                        const isPast = !isInWindow;
                         slot.className = `e-slot${isHour ? ' hr' : ''}${isPast ? ' past' : ''}`;
                         slot.dataset['cancha'] = String(c.cancha);
                         slot.dataset['b'] = String(idx);
@@ -453,7 +450,6 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                                 hora,
                                 openIdx,
                                 closeIdx,
-                                afterHora,
                                 isInWindow,
                                 data,
                                 columnElements,
@@ -512,7 +508,6 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                                 reserva,
                                 openIdx,
                                 closeIdx,
-                                afterHora,
                                 data,
                                 columnEl: col,
                                 rerender: renderGrid,
@@ -600,7 +595,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                             m.cancha,
                             m.ini,
                             m.ini + m.dur,
-                            {openIdx, closeIdx, afterHora},
+                            {openIdx, closeIdx},
                         ))) {
                             m.ini = null;
                         }
@@ -645,7 +640,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                         m.cancha,
                         m.ini,
                         m.ini + m.dur,
-                        {openIdx, closeIdx, afterHora},
+                        {openIdx, closeIdx},
                     ))) {
                         m.ini = null;
                     }
@@ -661,7 +656,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                 chipsLabel.append(chipsHint);
 
                 const validStarts = isInWindow
-                    ? new Set(computeValidStartIndices(data.reservas, m.cancha, m.dur, {openIdx, closeIdx, afterHora}))
+                    ? new Set(computeValidStartIndices(data.reservas, m.cancha, m.dur, {openIdx, closeIdx}))
                     : new Set<number>();
 
                 const chips = document.createElement('div');

@@ -704,3 +704,177 @@ test('Front de Jugadores Reservar y cancelar: booking sheet, Reserva confirmada,
         }
     });
 });
+
+test('Front de Jugadores Partidas: Abrir Partida from Reserva confirmada & Mis reservas, Partidas tab filters, Unirme, Salir, and creator state', {
+    timeout: 90000,
+    skip: skipBrowser,
+}, async () => {
+    await withPadelDatabase(async ({pool, config}) => {
+        const validatedPool = createValidatedPool(padelSystem, pool);
+        await loadTabData(padelSystem, validatedPool, dataDir);
+        await validatedPool.query(
+            `DELETE FROM ssot.partida_jugadores;
+             DELETE FROM ssot.partidas;
+             DELETE FROM ssot.bloques_reservados;
+             DELETE FROM ssot.reservas;`,
+        );
+
+        const {rows: [clock]} = await validatedPool.query(
+            `SELECT (
+                SELECT (localtimestamp::date + offset_dias)
+                FROM generate_series(1, 14) AS offset_dias
+                WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
+                LIMIT 1
+            ) AS proximo_habil,
+            (
+                SELECT (localtimestamp::date + offset_dias)
+                FROM generate_series(2, 14) AS offset_dias
+                WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
+                LIMIT 1
+            ) AS segundo_habil`,
+        );
+
+        const started = await startPadelServer({
+            port: 0,
+            host: '127.0.0.1',
+            databaseConfig: config,
+            jwtSecret: TEST_SECRET,
+            initializeUsers: false,
+        });
+        try {
+            const origin = `http://127.0.0.1:${started.port}`;
+            await withBrowser(async ({send, evaluate, errors}) => {
+                async function pointerClick(selector) {
+                    const box = await evaluate(`
+                        const el = document.querySelector(${JSON.stringify(selector)});
+                        if (!el) throw new Error('Missing element: ' + ${JSON.stringify(selector)});
+                        el.scrollIntoView({block: 'center', inline: 'center'});
+                        const rect = el.getBoundingClientRect();
+                        if (rect.width === 0 || rect.height === 0) throw new Error('Hidden element: ' + ${JSON.stringify(selector)});
+                        return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+                    `);
+                    await send('Input.dispatchMouseEvent', {type: 'mouseMoved', x: box.x, y: box.y});
+                    await send('Input.dispatchMouseEvent', {type: 'mousePressed', x: box.x, y: box.y, button: 'left', clickCount: 1});
+                    await send('Input.dispatchMouseEvent', {type: 'mouseReleased', x: box.x, y: box.y, button: 'left', clickCount: 1});
+                }
+
+                await send('Emulation.setDeviceMetricsOverride', {width: 1280, height: 800, deviceScaleFactor: 1, mobile: false});
+                await send('Page.navigate', {url: `${origin}/jugadores?tab=clubes&provincia=caba&localidad=palermo&club=palermo&fecha=${clock.proximo_habil}&modo=registro`});
+                await until(() => evaluate("return !!document.querySelector('[data-auth-form=\"register\"]')"), 'register creator');
+
+                await evaluate(`
+                    document.querySelector('input[name="usuario"]').value = 'creador_e2e';
+                    document.querySelector('input[name="contrasena"]').value = 'padel_jugador_2026';
+                    document.querySelector('[data-auth-form]').requestSubmit();
+                `);
+                await until(() => evaluate("return !!document.querySelector('[data-cancha-card=\"1\"] [data-slot-hora=\"19:00\"]')"), 'club loaded');
+
+                // 1. Reserve Cancha 1 at 19:00 and open Partida directly from "Reserva confirmada"
+                await pointerClick('[data-cancha-card="1"] [data-slot-hora="19:00"]');
+                await until(() => evaluate("return document.querySelector('[data-booking-sheet]')?.dataset.bookingSheet === 'confirmar'"), 'confirm sheet');
+                await pointerClick('[data-sheet-confirm]');
+                await until(() => evaluate("return document.querySelector('[data-booking-sheet]')?.dataset.bookingSheet === 'hecha'"), 'confirmed sheet');
+                await pointerClick('[data-sheet-open-partida]');
+                await until(() => evaluate("return document.querySelector('[data-booking-sheet]')?.dataset.bookingSheet === 'partida'"), 'partida opened sheet');
+                await pointerClick('[data-sheet-done]');
+                await until(() => evaluate("return document.querySelector('[data-tab-panel]')?.dataset.tabPanel === 'partidas'"), 'partidas tab');
+                await until(() => evaluate("return !!document.querySelector('[data-partida-card]')"), 'creator partida card');
+
+                const creatorCard = await evaluate(`
+                    const card = document.querySelector('[data-partida-card]');
+                    return {
+                        text: card.textContent,
+                        estado: card.querySelector('[data-partida-estado]')?.dataset.partidaEstado,
+                        initials: card.querySelector('.lug.on')?.textContent,
+                        tile: card.querySelector('.cal.st')?.textContent,
+                    };
+                `);
+                assert.equal(creatorCard.estado, 'creador');
+                assert.equal(creatorCard.initials, 'CE');
+                assert.match(creatorCard.text, /Pádel Palermo/);
+                assert.match(creatorCard.text, /Cancha 1 · 19:00 – 20:00/);
+                assert.match(creatorCard.text, /1\/4/);
+                assert.match(creatorCard.text, /Creada por creador_e2e/);
+                assert.match(creatorCard.text, /Sos el creador/);
+
+                // 2. Reserve a second slot on segundo_habil without opening from sheet, then open from Mis reservas
+                await pointerClick('.tabs [data-tab="clubes"]');
+                await until(() => evaluate("return !!document.querySelector('[data-club-card=\"hollywood\"]')"), 'clubes list');
+                await pointerClick('[data-club-card="hollywood"]');
+                await until(() => evaluate(`return !!document.querySelector('[data-club-date="${clock.segundo_habil}"]')`), 'hollywood detail');
+                await pointerClick(`[data-club-date="${clock.segundo_habil}"]`);
+                await until(() => evaluate("return !!document.querySelector('[data-cancha-card=\"1\"] [data-slot-hora=\"20:00\"]')"), 'hollywood 20:00');
+                await pointerClick('[data-cancha-card="1"] [data-slot-hora="20:00"]');
+                await until(() => evaluate("return document.querySelector('[data-booking-sheet]')?.dataset.bookingSheet === 'confirmar'"), 'confirm hollywood');
+                await pointerClick('[data-sheet-confirm]');
+                await until(() => evaluate("return document.querySelector('[data-booking-sheet]')?.dataset.bookingSheet === 'hecha'"), 'hecha hollywood');
+                await pointerClick('[data-sheet-done]');
+
+                await pointerClick('.tabs [data-tab="mis-reservas"]');
+                await until(() => evaluate("return !!document.querySelector('[data-abrir-partida]')"), 'abrir partida button in mis reservas');
+                await pointerClick('[data-abrir-partida]');
+                await until(() => evaluate("return !document.querySelector('[data-abrir-partida]') && document.querySelectorAll('.lug.on').length === 2"), 'second partida opened in mis reservas');
+
+                // 3. Logout and register a second player to test Partidas day filter, Unirme, and Salir
+                await pointerClick('[data-logout]');
+                await until(() => evaluate("return !!document.querySelector('[data-auth-form=\"login\"]')"), 'logged out');
+                await pointerClick('[data-auth-mode="register"]');
+                await until(() => evaluate("return !!document.querySelector('[data-auth-form=\"register\"]')"), 'register player 2');
+                await evaluate(`
+                    document.querySelector('input[name="usuario"]').value = 'jugador_invitado';
+                    document.querySelector('input[name="contrasena"]').value = 'padel_jugador_2026';
+                    document.querySelector('[data-auth-form]').requestSubmit();
+                `);
+                await until(() => evaluate("return document.querySelector('[data-tab-panel]')?.dataset.tabPanel === 'mis-reservas'"), 'guest authenticated on preserved tab');
+                await pointerClick('.tabs [data-tab="partidas"]');
+                await until(() => evaluate("return document.querySelector('[data-tab-panel]')?.dataset.tabPanel === 'partidas'"), 'guest on partidas');
+                await until(() => evaluate("return document.querySelectorAll('[data-partida-card]').length === 2"), 'both open partidas visible');
+
+                // Switch locality to Vicente López (empty) and back to Palermo
+                await evaluate(`
+                    const sel = document.querySelector('[data-partidas-localidad]');
+                    sel.value = 'pba\\u0000vicente_lopez';
+                    sel.dispatchEvent(new Event('change'));
+                `);
+                await until(() => evaluate("return !!document.querySelector('[data-empty-partidas]')"), 'empty partidas in vicente lopez');
+                await evaluate(`
+                    const sel = document.querySelector('[data-partidas-localidad]');
+                    sel.value = 'caba\\u0000palermo';
+                    sel.dispatchEvent(new Event('change'));
+                `);
+                await until(() => evaluate("return document.querySelectorAll('[data-partida-card]').length === 2"), 'back to palermo partidas');
+
+                // Filter by proximo_habil -> narrows to 1 card and updates URL
+                await pointerClick(`[data-partidas-date="${clock.proximo_habil}"]`);
+                await until(() => evaluate("return document.querySelectorAll('[data-partida-card]').length === 1"), 'filtered to 1 card');
+                assert.equal(
+                    await evaluate('return window.location.search'),
+                    `?tab=partidas&provincia=caba&localidad=palermo&fecha=${clock.proximo_habil}`,
+                );
+
+                // Unirme -> shows Estás anotado, 2/4, and Salir
+                await pointerClick('[data-partida-unirse]');
+                await until(() => evaluate("return document.querySelector('[data-partida-estado]')?.dataset.partidaEstado === 'anotado'"), 'joined on partidas tab');
+                const afterJoinText = await evaluate("return document.querySelector('[data-partida-card]').textContent");
+                assert.match(afterJoinText, /2\/4/);
+                assert.match(afterJoinText, /Estás anotado/);
+
+                // Leave from Partidas tab -> returns to Unirme (1/4)
+                await pointerClick('[data-partida-salir]');
+                await until(() => evaluate("return !!document.querySelector('[data-partida-unirse]')"), 'left on partidas tab');
+
+                // Join again, then leave from Mis reservas (unidas)
+                await pointerClick('[data-partida-unirse]');
+                await until(() => evaluate("return !!document.querySelector('[data-partida-salir]')"), 'rejoined');
+                await pointerClick('.tabs [data-tab="mis-reservas"]');
+                await until(() => evaluate("return !!document.querySelector('[data-salir-partida]')"), 'salir in mis reservas');
+                await pointerClick('[data-salir-partida]');
+                await until(() => evaluate("return !!document.querySelector('[data-empty-unidas]')"), 'unidas now empty');
+
+                assert.deepEqual(errors, []);
+            });
+        } finally {
+            await started.close();
+        }
+    });
+});

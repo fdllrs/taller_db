@@ -123,7 +123,7 @@ export function parseAuthSession(value: unknown): AuthSession {
 export function createBaseApiClient(options: ApiClientOptions = {}): BaseApiClient {
     const fetchImpl: FetchLike = options.fetch ?? ((input, init) => globalThis.fetch(input, init));
     const baseUrl = options.baseUrl ?? '';
-    // Session lives strictly in memory; reloading clears it.
+    // La sesión se mantiene solo en memoria; recargar la página la limpia.
     let session: AuthSession | null = null;
 
     function clearSession(): void {

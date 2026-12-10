@@ -193,19 +193,19 @@ test('api client keeps session strictly in memory, passes verbatim backend error
         {status: 204},
         // 4. duplicate username 409 with codigo
         {status: 409, body: {error: 'Ese nombre de usuario ya está en uso.', codigo: 'usuario_existente'}},
-        // 5. validation 400 with problems — must keep verbatim backend error!
+        // 5. validation 400 with problems: must keep verbatim backend error
         {status: 400, body: {
             error: 'contrasena: type.password',
             codigo: 'parametros_invalidos',
             problems: [{field: 'contrasena', messageKey: 'type.password', severity: 'blocking'}],
         }},
-        // 6. login 401 — must NOT trigger onSessionExpired!
+        // 6. login 401: must not trigger onSessionExpired
         {status: 401, body: {error: 'No existe usuario con esas credenciales.'}},
         // 7. login success
         {status: 200, body: {token: 'tok-login', expiresIn: 86400, user: {id: 'u1', usuario: 'ana'}}},
         // 7b. getReservationWindow success
         {status: 200, body: {desde: '2026-11-29', hasta: '2026-12-13'}},
-        // 8. procedure 401 — MUST clear session and trigger onSessionExpired!
+        // 8. procedure 401: must clear session and trigger onSessionExpired
         {status: 401, body: {error: 'La sesión venció o no es válida.', codigo: 'sin_sesion'}},
     ];
     let expiredCount = 0;

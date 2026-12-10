@@ -20,7 +20,7 @@ El proyecto está organizado en tres módulos:
 
 ---
 
-## Cómo levantar el proyecto (Docker — recomendado)
+## Cómo levantar el proyecto (Docker, recomendado)
 
 ### Requisitos
 

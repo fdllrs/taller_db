@@ -536,7 +536,7 @@ export function createAgendaView(hooks: AgendaInteractionHooks = {}): ClubViewDe
                         reload: loadAgenda,
                     });
 
-                    // Ensure min height matches totalBlocks * BLOCK_HEIGHT_PX.
+                    // Altura mínima acorde a la cantidad de bloques visibles.
                     col.style.minHeight = `${totalBlocks * BLOCK_HEIGHT_PX}px`;
                     body.append(col);
                 }

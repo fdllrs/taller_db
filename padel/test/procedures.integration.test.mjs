@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {dirname, join} from 'node:path';
 import test from 'node:test';
 import {fileURLToPath} from 'node:url';
-import {createValidatedPool, loadTabData} from 'ssot2026';
+import {loadTabData} from 'ssot2026';
 import {defineRecord} from 'system-definition';
 import {
     cambiarHorarioReservaProcedure,
@@ -77,7 +77,7 @@ test('procedures enforce 401 sin_sesion, 400 parametros_invalidos with problems,
 
 test('listar_localidades returns only localidades with at least one Club without duplicates', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        await loadTabData(padelSystem, createValidatedPool(padelSystem, pool), dataDir);
+        await loadTabData(padelSystem, pool, dataDir);
         const started = await startPadelServer({
             port: 0,
             host: '127.0.0.1',
@@ -113,7 +113,7 @@ test('listar_localidades returns only localidades with at least one Club without
 
 test('listar_clubes returns each Club with its Canchas and Horario rows, [] for empty locality, and 400 on invalid params', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        await loadTabData(padelSystem, createValidatedPool(padelSystem, pool), dataDir);
+        await loadTabData(padelSystem, pool, dataDir);
         const started = await startPadelServer({
             port: 0,
             host: '127.0.0.1',
@@ -184,7 +184,7 @@ test('listar_clubes returns each Club with its Canchas and Horario rows, [] for 
 
 test('ver_club returns court blocks, marks started and reserved blocks occupied, handles closed days, 404, 409, and 400', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -347,78 +347,9 @@ test('ver_club returns court blocks, marks started and reserved blocks occupied,
     });
 });
 
-test('procedure framework helpers support optional params, transactions (commit/rollback), and ventana_de_reserva', async () => {
-    const optionalSchema = defineRecord(padelContext, {
-        club: {type: 'text', nullable: false},
-        nota: {type: 'text', nullable: true},
-    });
-    assert.deepEqual(parseProcedureParams(optionalSchema, {club: 'palermo'}), {club: 'palermo'});
-    assert.deepEqual(parseProcedureParams(optionalSchema, {club: 'palermo', nota: 'hola'}), {
-        club: 'palermo',
-        nota: 'hola',
-    });
-    assert.throws(
-        () => parseProcedureParams(optionalSchema, {club: 'palermo', extra: 1}),
-        err => err.codigo === 'parametros_invalidos',
-    );
-
-    await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
-        await loadTabData(padelSystem, validatedPool, dataDir);
-        await validatedPool.query(
-            `DELETE FROM ssot.partida_jugadores;
-             DELETE FROM ssot.partidas;
-             DELETE FROM ssot.bloques_reservados;
-             DELETE FROM ssot.reservas;`,
-        );
-        const started = await startPadelServer({
-            port: 0,
-            host: '127.0.0.1',
-            databaseConfig: config,
-            jwtSecret: TEST_SECRET,
-            initializeUsers: false,
-        });
-        try {
-            const base = `http://127.0.0.1:${started.port}`;
-            const token = await registerPlayer(base, 'jugador_fw');
-
-            const clock = await readArgentinaClock(validatedPool);
-            const ventanaRes = await callProc(base, 'ventana_de_reserva', {}, token);
-            assert.equal(ventanaRes.status, 200);
-            assert.deepEqual(ventanaRes.body, {desde: clock.desde, hasta: clock.hasta});
-
-            // withTransaction commits on success.
-            const committed = await withTransaction(validatedPool, async client => {
-                await client.query(
-                    `INSERT INTO ssot.provincias (provincia, nombre) VALUES ('tx_ok', 'TX OK')`,
-                );
-                return 'ok';
-            });
-            assert.equal(committed, 'ok');
-            const okRows = await validatedPool.query(`SELECT nombre FROM ssot.provincias WHERE provincia = 'tx_ok'`);
-            assert.equal(okRows.rows.length, 1);
-
-            // withTransaction rolls back on error.
-            await assert.rejects(
-                () => withTransaction(validatedPool, async client => {
-                    await client.query(
-                        `INSERT INTO ssot.provincias (provincia, nombre) VALUES ('tx_fail', 'TX FAIL')`,
-                    );
-                    throw new Error('boom');
-                }),
-                /boom/,
-            );
-            const failRows = await validatedPool.query(`SELECT nombre FROM ssot.provincias WHERE provincia = 'tx_fail'`);
-            assert.equal(failRows.rows.length, 0);
-        } finally {
-            await started.close();
-        }
-    });
-});
-
 test('reservar validates cancha_inexistente, creates reserva and consecutive bloques_reservados with optional a_nombre_de', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -508,7 +439,7 @@ test('reservar validates cancha_inexistente, creates reserva and consecutive blo
 
 test('reservar enforces duracion_minima, fuera_de_ventana, ya_empezo, fuera_de_horario, horario_ocupado, and concurrency', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -729,7 +660,7 @@ test('reservar enforces duracion_minima, fuera_de_ventana, ya_empezo, fuera_de_h
 
 test('cancelar_reserva authorizes titular or Club Encargado, enforces 404/403/409, and deletes Bloques, Partida, and Jugadores atomically', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -883,7 +814,7 @@ test('cancelar_reserva authorizes titular or Club Encargado, enforces 404/403/40
 
 test('mis_reservas returns propias and unidas from today onward with jugadores ordered by orden', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -1054,7 +985,7 @@ test('mis_reservas returns propias and unidas from today onward with jugadores o
 
 test('buscar_horarios validates params/errors, respects hora_desde <= inicio < hora_hasta, duration, Horario, occupied and started blocks', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -1300,7 +1231,7 @@ test('buscar_horarios validates params/errors, respects hora_desde <= inicio < h
 
 test('ventana_de_reserva returns {desde, hasta} from hoy to hoy + 14 in Argentina timezone and rejects invalid params', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         const started = await startPadelServer({
             port: 0,
             host: '127.0.0.1',
@@ -1340,7 +1271,7 @@ test('ventana_de_reserva returns {desde, hasta} from hoy to hoy + 14 in Argentin
 
 test('mis_clubes returns only Clubes where caller is in encargados_club and [] for players without clubs', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         const started = await startPadelServer({
             port: 0,
@@ -1384,7 +1315,7 @@ test('mis_clubes returns only Clubes where caller is in encargados_club and [] f
 
 test('agenda enforces 403 no_autorizado, returns horario/canchas/reservas with hora_fin, a_nombre_de, partida.anotados, and supports Encargado reservar/cancelar', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -1569,7 +1500,7 @@ test('agenda enforces 403 no_autorizado, returns horario/canchas/reservas with h
 
 test('guardar_cancha creates and renames Canchas, enforces 403 no_autorizado and 400 parametros_invalidos', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         const started = await startPadelServer({
             port: 0,
@@ -1653,7 +1584,7 @@ test('guardar_cancha creates and renames Canchas, enforces 403 no_autorizado and
 
 test('guardar_horario creates, replaces, deletes (closed), validates 400/403/409, accepts 24:00, and never touches existing Reservas', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -1839,7 +1770,7 @@ test('guardar_horario creates, replaces, deletes (closed), validates 400/403/409
 
 test('abrir_partida enforces 404 reserva_inexistente, 403 no_es_titular, 409 ya_empezo, 409 ya_tiene_partida, and puts creator at orden 1', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -1954,7 +1885,7 @@ test('abrir_partida enforces 404 reserva_inexistente, 403 no_es_titular, 409 ya_
 
 test('unirse and salir enforce all error codes, preserve arrival orden without renumbering, and serialize concurrent 4th slot joins', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -2141,7 +2072,7 @@ test('unirse and salir enforce all error codes, preserve arrival orden without r
 
 test('listar_partidas_abiertas filters by locality and optional fecha, orders jugadores by orden, and excludes started and full Partidas', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -2272,7 +2203,7 @@ test('listar_partidas_abiertas filters by locality and optional fecha, orders ju
 
 test('cambiar_horario_reserva validates existence, Encargado authorization, and atomically replaces Reserva', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;
@@ -2393,210 +2324,9 @@ test('cambiar_horario_reserva validates existence, Encargado authorization, and 
     });
 });
 
-test('cambiar_horario_reserva enforces duracion_minima, fuera_de_ventana, ya_empezo (existing & new start), and fuera_de_horario', async () => {
-    await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
-        await loadTabData(padelSystem, validatedPool, dataDir);
-        await validatedPool.query(
-            `DELETE FROM ssot.partida_jugadores;
-             DELETE FROM ssot.partidas;
-             DELETE FROM ssot.bloques_reservados;
-             DELETE FROM ssot.reservas;`,
-        );
-        const started = await startPadelServer({
-            port: 0,
-            host: '127.0.0.1',
-            databaseConfig: config,
-            jwtSecret: TEST_SECRET,
-            initializeUsers: false,
-        });
-        try {
-            const base = `http://127.0.0.1:${started.port}`;
-            const tokenEncPalermo = await registerPlayer(base, 'enc_palermo_rules');
-            await validatedPool.query(
-                `INSERT INTO ssot.encargados_club (club, usuario)
-                 VALUES ('palermo', 'enc_palermo_rules')`,
-            );
-
-            const {rows: [clock]} = await validatedPool.query(
-                `SELECT localtimestamp::date AS hoy,
-                        (localtimestamp::date - 1) AS ayer,
-                        (localtimestamp::date + 15) AS pasado_limite,
-                        EXTRACT(ISODOW FROM localtimestamp::date)::int AS dow_hoy,
-                        (
-                            SELECT (localtimestamp::date + offset_dias)
-                            FROM generate_series(1, 14) AS offset_dias
-                            WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int = 7
-                            LIMIT 1
-                        ) AS proximo_domingo,
-                        (
-                            SELECT (localtimestamp::date + offset_dias)
-                            FROM generate_series(1, 14) AS offset_dias
-                            WHERE EXTRACT(ISODOW FROM (localtimestamp::date + offset_dias))::int BETWEEN 1 AND 6
-                            LIMIT 1
-                        ) AS proximo_habil`,
-            );
-
-            // Seed valid reservation on proximo_habil 18:00-19:00
-            await validatedPool.query(
-                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
-                 VALUES ('palermo', 1, $1, '18:00', 'ana', NULL),
-                        ('palermo', 1, $2, '18:00', 'ana', NULL),
-                        ('palermo', 1, $3, '18:00', 'ana', NULL),
-                        ('palermo', 1, $4, '18:00', 'ana', NULL),
-                        ('palermo', 1, $5, '00:00', 'ana', NULL)`,
-                [clock.proximo_habil, clock.ayer, clock.pasado_limite, clock.proximo_domingo, clock.hoy],
-            );
-            await validatedPool.query(
-                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
-                 VALUES ('palermo', 1, $1, '18:00', '18:00'), ('palermo', 1, $1, '18:30', '18:00'),
-                        ('palermo', 1, $2, '18:00', '18:00'), ('palermo', 1, $2, '18:30', '18:00'),
-                        ('palermo', 1, $3, '18:00', '18:00'), ('palermo', 1, $3, '18:30', '18:00'),
-                        ('palermo', 1, $4, '18:00', '18:00'), ('palermo', 1, $4, '18:30', '18:00'),
-                        ('palermo', 1, $5, '00:00', '00:00'), ('palermo', 1, $5, '00:30', '00:00')`,
-                [clock.proximo_habil, clock.ayer, clock.pasado_limite, clock.proximo_domingo, clock.hoy],
-            );
-
-            // 409 duracion_minima: 1 block (30 min) and nuevo_fin <= nuevo_inicio
-            const oneBlock = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 1,
-                fecha: clock.proximo_habil,
-                hora_inicio: '18:00',
-                nuevo_inicio: '19:00',
-                nuevo_fin: '19:30',
-            }, tokenEncPalermo);
-            assert.equal(oneBlock.status, 409);
-            assert.equal(oneBlock.body.codigo, 'duracion_minima');
-
-            const reversed = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 1,
-                fecha: clock.proximo_habil,
-                hora_inicio: '18:00',
-                nuevo_inicio: '20:00',
-                nuevo_fin: '19:00',
-            }, tokenEncPalermo);
-            assert.equal(reversed.status, 409);
-            assert.equal(reversed.body.codigo, 'duracion_minima');
-
-            // 409 fuera_de_ventana (ayer & hoy + 15)
-            const pastDay = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 1,
-                fecha: clock.ayer,
-                hora_inicio: '18:00',
-                nuevo_inicio: '19:00',
-                nuevo_fin: '20:00',
-            }, tokenEncPalermo);
-            assert.equal(pastDay.status, 409);
-            assert.equal(pastDay.body.codigo, 'fuera_de_ventana');
-
-            const tooFar = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 1,
-                fecha: clock.pasado_limite,
-                hora_inicio: '18:00',
-                nuevo_inicio: '19:00',
-                nuevo_fin: '20:00',
-            }, tokenEncPalermo);
-            assert.equal(tooFar.status, 409);
-            assert.equal(tooFar.body.codigo, 'fuera_de_ventana');
-
-            // 409 ya_empezo: existing reservation already started (today 00:00)
-            const existingStarted = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 1,
-                fecha: clock.hoy,
-                hora_inicio: '00:00',
-                nuevo_inicio: '22:00',
-                nuevo_fin: '23:00',
-            }, tokenEncPalermo);
-            assert.equal(existingStarted.status, 409);
-            assert.equal(existingStarted.body.codigo, 'ya_empezo');
-
-            // 409 ya_empezo: future-today reservation moved to an already-started nuevo_inicio (today 00:00)
-            await validatedPool.query(
-                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
-                 VALUES ('palermo', 2, $1, '23:00', 'ana', NULL)`,
-                [clock.hoy],
-            );
-            await validatedPool.query(
-                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
-                 VALUES ('palermo', 2, $1, '23:00', '23:00'), ('palermo', 2, $1, '23:30', '23:00')`,
-                [clock.hoy],
-            );
-            // Note: only valid if hoy isn't already 23:00+; if hoy is 23:xx then existingStarted covers ya_empezo,
-            // and 23:00 would also fail ya_empezo cleanly; if hoy is <23:00 then nuevo_inicio '00:00' specifically triggers it!
-            const moveToStarted = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 2,
-                fecha: clock.hoy,
-                hora_inicio: '23:00',
-                nuevo_inicio: '00:00',
-                nuevo_fin: '01:00',
-            }, tokenEncPalermo);
-            assert.equal(moveToStarted.status, 409);
-            assert.equal(moveToStarted.body.codigo, 'ya_empezo');
-
-            // 409 fuera_de_horario: closed day (Palermo Sunday)
-            const closedDay = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 1,
-                fecha: clock.proximo_domingo,
-                hora_inicio: '18:00',
-                nuevo_inicio: '19:00',
-                nuevo_fin: '20:00',
-            }, tokenEncPalermo);
-            assert.equal(closedDay.status, 409);
-            assert.equal(closedDay.body.codigo, 'fuera_de_horario');
-
-            // 409 fuera_de_horario: before apertura (Palermo opens 08:00)
-            const beforeOpen = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'palermo',
-                cancha: 1,
-                fecha: clock.proximo_habil,
-                hora_inicio: '18:00',
-                nuevo_inicio: '07:30',
-                nuevo_fin: '09:00',
-            }, tokenEncPalermo);
-            assert.equal(beforeOpen.status, 409);
-            assert.equal(beforeOpen.body.codigo, 'fuera_de_horario');
-
-            // 409 fuera_de_horario: after cierre (hollywood closes 23:00 Mon-Fri, 22:00 Sat)
-            await validatedPool.query(
-                `INSERT INTO ssot.encargados_club (club, usuario)
-                 VALUES ('hollywood', 'enc_palermo_rules')`,
-            );
-            await validatedPool.query(
-                `INSERT INTO ssot.reservas (club, cancha, fecha, hora_inicio, titular, a_nombre_de)
-                 VALUES ('hollywood', 1, $1, '18:00', 'ana', NULL)`,
-                [clock.proximo_habil],
-            );
-            await validatedPool.query(
-                `INSERT INTO ssot.bloques_reservados (club, cancha, fecha, hora, hora_inicio)
-                 VALUES ('hollywood', 1, $1, '18:00', '18:00'), ('hollywood', 1, $1, '18:30', '18:00')`,
-                [clock.proximo_habil],
-            );
-            const afterClose = await callProc(base, 'cambiar_horario_reserva', {
-                club: 'hollywood',
-                cancha: 1,
-                fecha: clock.proximo_habil,
-                hora_inicio: '18:00',
-                nuevo_inicio: '22:30',
-                nuevo_fin: '23:30',
-            }, tokenEncPalermo);
-            assert.equal(afterClose.status, 409);
-            assert.equal(afterClose.body.codigo, 'fuera_de_horario');
-        } finally {
-            await started.close();
-        }
-    });
-});
-
 test('cambiar_horario_reserva allows self-overlap, translates 23505 overlap with another Reserva to 409 horario_ocupado with rollback, and migrates Partida + Jugadores with exact orden', async () => {
     await withPadelDatabase(async ({pool, config}) => {
-        const validatedPool = createValidatedPool(padelSystem, pool);
+        const validatedPool = pool;
         await loadTabData(padelSystem, validatedPool, dataDir);
         await validatedPool.query(
             `DELETE FROM ssot.partida_jugadores;

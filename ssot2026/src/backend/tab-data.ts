@@ -5,11 +5,9 @@ import {parseTab} from 'tab-plus';
 import {completeSystemEntity, systemSchema, type AppEntityInfo, type AppSystem} from './app-system.js';
 import {allowedFields} from './column-security.js';
 import {prepareEntityWrite, insertPreparedRow} from './entity-write.js';
-import {createValidatedPool} from './sql-validator.js';
 
 // A file names an SSOT entity and contains its public creation inputs.
-export async function loadTabData<S extends AppSystem>(system: S, rawPool: Pool, directory: string): Promise<number> {
-    const pool = createValidatedPool(system, rawPool);
+export async function loadTabData<S extends AppSystem>(system: S, pool: Pool, directory: string): Promise<number> {
     const schema = systemSchema(system);
     const entities = new Map<string, AppEntityInfo>(Object.values(system.entities)
         .map(definition => [definition.name, completeSystemEntity(system.context, definition)]));

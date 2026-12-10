@@ -10,7 +10,6 @@ import {apiErrorHandler} from './api-errors.js';
 import {createAuthentication, registerAuthApi, type Authentication} from './auth.js';
 import {initializeUsers, reportInitialization, type BootstrapCredentials} from './bootstrap.js';
 import {registerEntityEvents} from './entity-events.js';
-import {createValidatedPool} from './sql-validator.js';
 
 export type ExtraRoutes = (app: Express, pool: Pool, auth: Authentication) => void;
 
@@ -46,7 +45,7 @@ export function createApp<S extends AppSystem>(
     options: CreateAppOptions,
 ): {app: Express; auth: Authentication; publish: (name: EntityName<S>) => void} {
     const app = express();
-    const pool = createValidatedPool(system, options.pool);
+    const {pool} = options;
     const auth = createAuthentication(system, pool, options.jwtSecret);
     const publish = registerEntityEvents(system, app, auth);
     registerAuthApi(system, app, pool, auth);
@@ -69,12 +68,11 @@ export async function startServer<S extends AppSystem>(
     options: StartServerOptions = {},
 ): Promise<StartedServer> {
     const ownsPool = !options.pool;
-    const rawPool = options.pool ?? createDatabasePool(
+    const pool = options.pool ?? createDatabasePool(
         system,
         options.databaseConfig ?? defaultDatabaseConfig,
         options.timezone ?? system.timezone,
     );
-    const pool = createValidatedPool(system, rawPool);
     try {
         const {app, auth} = createApp(system, {
             pool,

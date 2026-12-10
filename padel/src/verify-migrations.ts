@@ -1,4 +1,3 @@
-import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {
     runVerifyMigrationsCli,
@@ -9,6 +8,7 @@ import {
     type VerifyMigrationsOptions,
 } from 'ssot2026';
 import {databaseSettings} from './database.js';
+import {isMain} from './is-main.js';
 
 export const defaultMigrationsDirectory = fileURLToPath(new URL('../migrations', import.meta.url));
 export const defaultSsotModule = fileURLToPath(new URL('./system.js', import.meta.url));
@@ -55,14 +55,6 @@ export async function runPadelVerifyMigrationsCli(
     io?: VerifyMigrationsCliIo,
 ): Promise<number> {
     return runVerifyMigrationsCli(argv, padelVerifyCliDefaults, io);
-}
-
-function isMain(moduleUrl: string): boolean {
-    const entry = process.argv[1];
-    if (!entry) return false;
-    const resolved = resolve(entry);
-    const file = fileURLToPath(moduleUrl);
-    return resolved === file || `${resolved}.js` === file;
 }
 
 if (isMain(import.meta.url)) {

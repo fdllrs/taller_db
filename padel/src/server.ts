@@ -1,4 +1,4 @@
-import {join, resolve} from 'node:path';
+import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import express, {type Express} from 'express';
 import {
@@ -12,6 +12,7 @@ import {
     type StartServerOptions,
 } from 'ssot2026';
 import {databaseConfig} from './database.js';
+import {isMain} from './is-main.js';
 import {registerProcedureApi} from './procedures/index.js';
 import {padelSystem, type PadelSystem} from './system.js';
 
@@ -45,7 +46,6 @@ function registerFrontClubes(app: Express): void {
     app.use(`${FRONT_CLUBES_MOUNT}/dist`, express.static(join(frontClubesDir, 'dist')));
 }
 
-// Extensibility hook where downstream tickets (#22-#29) register procedures and static fronts.
 export const registerPadelRoutes: ExtraRoutes = (app, pool, auth) => {
     registerProcedureApi(app, pool, auth);
     registerFrontShared(app);
@@ -75,14 +75,6 @@ export async function startPadelServer(options: StartPadelServerOptions = {}): P
         ...options,
         extraRoutes: composeExtraRoutes(options.extraRoutes),
     });
-}
-
-function isMain(moduleUrl: string): boolean {
-    const entry = process.argv[1];
-    if (!entry) return false;
-    const resolved = resolve(entry);
-    const file = fileURLToPath(moduleUrl);
-    return resolved === file || `${resolved}.js` === file;
 }
 
 if (isMain(import.meta.url)) {

@@ -2,6 +2,8 @@ import {Pool, type ClientConfig} from 'pg';
 import type { DatabaseSettings } from '@system-definition/postgres-migrations/database';
 import type {AppSystem} from './app-system.js';
 
+export type SqlQueryable = Pick<Pool, 'query'>;
+
 const url = process.env['DATABASE_URL'] ? new URL(process.env['DATABASE_URL']) : undefined;
 export const databaseSettings = {
     database: {

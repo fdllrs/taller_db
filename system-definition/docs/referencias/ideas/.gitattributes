@@ -1,3 +1,0 @@
-# Preserve the exact source bytes recorded in snapshot.json.
-src/** -text
-LICENSE -text

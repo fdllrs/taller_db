@@ -1,7 +1,7 @@
-import {resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {createValidatedPool, loadExamples, type LoadExamplesOptions} from 'ssot2026';
+import {loadExamples, type LoadExamplesOptions} from 'ssot2026';
 import {createPadelPool, databaseConfig} from './database.js';
+import {isMain} from './is-main.js';
 import {padelSystem} from './system.js';
 
 export const defaultDataDirectory = fileURLToPath(new URL('../data', import.meta.url));
@@ -9,8 +9,7 @@ export type LoadPadelDataOptions = LoadExamplesOptions & {
     readonly ifEmpty?: boolean;
 };
 
-async function isDatabaseSeeded(rawPool: NonNullable<LoadExamplesOptions['pool']>): Promise<boolean> {
-    const pool = createValidatedPool(padelSystem, rawPool);
+async function isDatabaseSeeded(pool: NonNullable<LoadExamplesOptions['pool']>): Promise<boolean> {
     const [provincias, usuarios] = await Promise.all([
         pool.query('SELECT 1 FROM ssot.provincias LIMIT 1'),
         pool.query('SELECT 1 FROM ssot.usuarios LIMIT 1'),
@@ -46,14 +45,6 @@ export async function loadPadelData(
     } finally {
         if (ownsPool) await pool.end();
     }
-}
-
-function isMain(moduleUrl: string): boolean {
-    const entry = process.argv[1];
-    if (!entry) return false;
-    const resolved = resolve(entry);
-    const file = fileURLToPath(moduleUrl);
-    return resolved === file || `${resolved}.js` === file;
 }
 
 if (isMain(import.meta.url)) {

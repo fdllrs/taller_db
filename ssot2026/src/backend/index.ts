@@ -46,21 +46,7 @@ export {ApiFailure, apiErrorHandler, readObject, type ApiFailureOptions} from '.
 export {entitySql} from './entity-sql.js';
 export {entityTable, insertPreparedRow, prepareEntityWrite} from './entity-write.js';
 export {queryEntity, readQuery} from './entity-query.js';
-export {
-    assertValidSql,
-    catalogFromSystem,
-    createSqlValidator,
-    createValidatedPool,
-    SqlValidationFailure,
-    validateSql,
-    type SqlCatalog,
-    type SqlCatalogTable,
-    type SqlQueryable,
-    type SqlValidationError,
-    type SqlValidationResult,
-    type SqlValidator,
-    type ValidateSqlOptions,
-} from './sql-validator.js';
+export {type SqlQueryable} from './database.js';
 export {allowedFields} from './column-security.js';
 export {browsing} from './browsing.js';
 export {

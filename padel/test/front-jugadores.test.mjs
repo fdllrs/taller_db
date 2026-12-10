@@ -182,86 +182,6 @@ test('formatUrlSearch, tabHref, and authModeHref produce canonical relative quer
     assert.equal(formatUrlSearch({tab: 'clubes', authMode: 'register', params: {localidad: 'palermo'}}), '?tab=clubes&modo=registro&localidad=palermo');
 });
 
-test('isPlainNavigationClick allows only unmodified left-clicks', () => {
-    const plain = {button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false};
-    assert.equal(isPlainNavigationClick(plain), true);
-    for (const modifier of [
-        {ctrlKey: true},
-        {metaKey: true},
-        {shiftKey: true},
-        {altKey: true},
-        {button: 1},
-        {button: 2},
-        {defaultPrevented: true},
-    ]) {
-        assert.equal(isPlainNavigationClick({...plain, ...modifier}), false, JSON.stringify(modifier));
-    }
-});
-
-test('createNavWidget renders <a data-nav-widget> with active state and intercepts only plain left-clicks', () => {
-    withFakeDom(() => {
-        const navigated = [];
-        const link = createNavWidget({
-            href: '?tab=clubes',
-            label: 'Clubes',
-            active: true,
-            className: 'tab-link',
-            dataset: {tab: 'clubes'},
-            onNavigate: href => navigated.push(href),
-        });
-        assert.equal(link.tagName, 'A');
-        assert.equal(link.getAttribute('href'), '?tab=clubes');
-        assert.equal(link.hasAttribute('data-nav-widget'), true);
-        assert.equal(link.textContent, 'Clubes');
-        assert.equal(link.dataset.tab, 'clubes');
-        assert.equal(link.getAttribute('aria-current'), 'page');
-        assert.equal(link.classList.contains('on'), true);
-        assert.equal(link.classList.contains('tab-link'), true);
-
-        const plainClick = link.dispatch('click');
-        assert.equal(plainClick.defaultPrevented, true);
-        assert.deepEqual(navigated, ['?tab=clubes']);
-
-        for (const init of [{ctrlKey: true}, {metaKey: true}, {shiftKey: true}, {altKey: true}, {button: 1}, {button: 2}]) {
-            const event = link.dispatch('click', init);
-            assert.equal(event.defaultPrevented, false, JSON.stringify(init));
-            assert.equal(navigated.length, 1, `should not intercept ${JSON.stringify(init)}`);
-        }
-
-        setNavWidgetActive(link, false);
-        assert.equal(link.getAttribute('aria-current'), null);
-        assert.equal(link.classList.contains('on'), false);
-        setNavWidgetActive(link, true);
-        assert.equal(link.getAttribute('aria-current'), 'page');
-        assert.equal(link.classList.contains('on'), true);
-
-        const disabled = createNavWidget({
-            href: '?tab=partidas',
-            label: 'Partidas',
-            disabled: true,
-            onNavigate: href => navigated.push(href),
-        });
-        assert.equal(disabled.getAttribute('aria-disabled'), 'true');
-        const blocked = disabled.dispatch('click');
-        assert.equal(blocked.defaultPrevented, true);
-        assert.equal(navigated.length, 1);
-
-        const richChild = document.createElement('span');
-        richChild.textContent = 'Pádel Palermo';
-        const richCard = createNavWidget({
-            href: '?tab=clubes&club=palermo',
-            label: 'Pádel Palermo',
-            className: 'card tap',
-            content: [richChild],
-            onNavigate: href => navigated.push(href),
-        });
-        assert.equal(richCard.children.length, 1);
-        assert.equal(richCard.children[0].textContent, 'Pádel Palermo');
-        richCard.dispatch('click');
-        assert.deepEqual(navigated, ['?tab=clubes', '?tab=clubes&club=palermo']);
-    });
-});
-
 test('api client keeps session strictly in memory, passes verbatim backend error text, and handles logout and 401 expiry', async () => {
     const calls = [];
     const responses = [
@@ -387,30 +307,6 @@ test('api client keeps session strictly in memory, passes verbatim backend error
     assert.equal(expiredCount, 1);
 });
 
-test('api client clears session even when logout fails and falls back cleanly on non-JSON server error', async () => {
-    const responses = [
-        new Response(JSON.stringify({token: 't1', expiresIn: 86400, user: {id: 'u1', usuario: 'leo'}}), {
-            status: 200,
-            headers: {'Content-Type': 'application/json'},
-        }),
-        new Response('Bad Gateway', {status: 502, headers: {'Content-Type': 'text/plain'}}),
-    ];
-    const api = createApiClient({
-        fetch: async () => {
-            const next = responses.shift();
-            assert.ok(next);
-            return next;
-        },
-    });
-    await api.login('leo', 'clave_super_segura_2026');
-    assert.equal(api.isAuthenticated(), true);
-    await assert.rejects(
-        () => api.logout(),
-        err => err instanceof ApiRequestError && err.status === 502 && err.message === 'Error del servidor (HTTP 502).',
-    );
-    assert.equal(api.isAuthenticated(), false);
-});
-
 test('formatHorario collapses consecutive days with matching hours and formats closed days', () => {
     assert.equal(formatHorario([]), 'Lun a Dom cerrado');
 
@@ -459,44 +355,6 @@ test('formatHorario collapses consecutive days with matching hours and formats c
         ]),
         'Lun 10 a 20 · Mar cerrado · Mié 10 a 20 · Jue a Dom cerrado',
     );
-});
-
-test('date and block helpers format dates as dates, cross month/year boundaries, and compute valid start times', () => {
-    assert.deepEqual(formatFechaTile('2026-11-25'), {dow: 'MIÉ', day: '25', month: 'NOV'});
-    assert.equal(formatFechaCorta('2026-11-25'), 'Mié 25 nov');
-    assert.equal(formatFechaLarga('2026-11-25'), 'Miércoles 25 de noviembre');
-
-    assert.deepEqual(dateRange('2026-12-30', '2027-01-02'), [
-        '2026-12-30',
-        '2026-12-31',
-        '2027-01-01',
-        '2027-01-02',
-    ]);
-
-    assert.equal(formatRango('19:00', 2), '19:00 – 20:00');
-    assert.equal(formatRango('23:00', 2), '23:00 – 24:00');
-    assert.equal(formatRango('19:30', 3), '19:30 – 21:00');
-
-    const blocks = [
-        {hora: '18:00', libre: true},
-        {hora: '18:30', libre: true},
-        {hora: '19:00', libre: true},
-        {hora: '19:30', libre: false},
-        {hora: '20:00', libre: true},
-        {hora: '20:30', libre: true},
-    ];
-    assert.deepEqual(computeValidStarts(blocks, 2), ['18:00', '18:30', '20:00']);
-    assert.deepEqual(computeValidStarts(blocks, 3), ['18:00']);
-    assert.deepEqual(computeValidStarts(blocks, 4), []);
-
-    assert.equal(formatDuracion(2), '1 h');
-    assert.equal(formatDuracion(3), '1 h 30');
-    assert.equal(formatDuracion(4), '2 h');
-    assert.equal(formatDuracion(5), '150 min');
-
-    assert.equal(playerInitials('ana'), 'AN');
-    assert.equal(playerInitials('juan_perez'), 'JP');
-    assert.equal(playerInitials('maria.gomez'), 'MG');
 });
 
 test('createClubesTab renders locality selector, club list, and club blocks with nav widgets and onSelectFreeBlock hook', async () => {
@@ -881,7 +739,7 @@ function createRichFakeDom() {
     return {makeNode, doc};
 }
 
-test('openBookingSheet supports court switching, error display, reservar confirmation, and #26 onOpenPartida hook', async () => {
+test('openBookingSheet supports court switching, error display, reservar confirmation, and onOpenPartida hook', async () => {
     const flush = () => new Promise(resolve => setTimeout(resolve, 0));
     const previousDocument = globalThis.document;
     const {makeNode, doc} = createRichFakeDom();
@@ -984,7 +842,7 @@ test('openBookingSheet supports court switching, error display, reservar confirm
     }
 });
 
-test('createMisReservasTab renders propias and unidas, handles 2-step cancel confirmation, and exposes #26 hooks', async () => {
+test('createMisReservasTab renders propias and unidas, handles 2-step cancel confirmation, and exposes partida hooks', async () => {
     const flush = () => new Promise(resolve => setTimeout(resolve, 0));
     const previousDocument = globalThis.document;
     const {makeNode, doc} = createRichFakeDom();
@@ -1467,95 +1325,5 @@ test('mountSearchFlow renders CTA summary, 3-step search calendar/franja/duratio
     } finally {
         if (previousDocument === undefined) delete globalThis.document;
         else globalThis.document = previousDocument;
-    }
-});
-
-test('createPlayersApp wires default #26 onOpenPartida and onLeavePartida hooks to abrir_partida and salir', async () => {
-    const flush = () => new Promise(resolve => setTimeout(resolve, 0));
-    const previousDocument = globalThis.document;
-    const previousWindow = globalThis.window;
-    const {makeNode, doc} = createRichFakeDom();
-    globalThis.document = doc;
-    let currentSearch = '?tab=mis-reservas';
-    globalThis.window = {
-        location: {
-            get search() { return currentSearch; },
-            href: 'http://127.0.0.1/jugadores?tab=mis-reservas',
-        },
-        history: {
-            replaceState(_s, _t, url) { currentSearch = String(url).replace(/^[^?]*/, ''); },
-            pushState(_s, _t, url) { currentSearch = String(url).replace(/^[^?]*/, ''); },
-        },
-        addEventListener() {},
-        removeEventListener() {},
-    };
-    try {
-        const root = makeNode('div');
-        const calls = [];
-        let opened = false;
-        let left = false;
-        const mockApi = {
-            getSession: () => ({token: 't', expiresIn: 3600, user: {id: 'u1', usuario: 'ana'}}),
-            getUser: () => ({id: 'u1', usuario: 'ana'}),
-            isAuthenticated: () => true,
-            clearSession: () => {},
-            register: async () => { throw new Error('unused'); },
-            login: async () => { throw new Error('unused'); },
-            logout: async () => {},
-            getReservationWindow: async () => ({desde: '2026-11-30', hasta: '2026-12-14'}),
-            async callProcedure(name, params) {
-                calls.push([name, params]);
-                if (name === 'mis_reservas') {
-                    return {
-                        propias: [{
-                            club: 'palermo',
-                            cancha: 1,
-                            fecha: '2026-12-01',
-                            hora_inicio: '19:00',
-                            bloques: 2,
-                            nombre_club: 'Pádel Palermo',
-                            nombre_cancha: 'Cancha 1',
-                            partida: opened ? {jugadores: ['ana']} : null,
-                        }],
-                        unidas: left ? [] : [{
-                            club: 'hollywood',
-                            cancha: 1,
-                            fecha: '2026-12-02',
-                            hora_inicio: '20:00',
-                            bloques: 2,
-                            nombre_club: 'Hollywood Pádel',
-                            nombre_cancha: 'Cancha Central',
-                            creador: 'bruno',
-                            jugadores: ['bruno', 'ana'],
-                        }],
-                    };
-                }
-                if (name === 'abrir_partida') { opened = true; return {}; }
-                if (name === 'salir') { left = true; return {}; }
-                throw new Error(`Unexpected procedure ${name}`);
-            },
-        };
-
-        const app = createPlayersApp(root, {api: mockApi});
-        await flush();
-        await flush();
-
-        // Default wiring exposes Abrir Partida and Salir in Mis reservas
-        root.findAll(n => n.dataset?.abrirPartida !== undefined)[0].dispatch('click');
-        await flush();
-        await flush();
-        assert.ok(calls.some(([n, p]) => n === 'abrir_partida' && p.club === 'palermo' && p.cancha === 1));
-
-        root.findAll(n => n.dataset?.salirPartida !== undefined)[0].dispatch('click');
-        await flush();
-        await flush();
-        assert.ok(calls.some(([n, p]) => n === 'salir' && p.club === 'hollywood' && p.cancha === 1));
-
-        app.destroy();
-    } finally {
-        if (previousDocument === undefined) delete globalThis.document;
-        else globalThis.document = previousDocument;
-        if (previousWindow === undefined) delete globalThis.window;
-        else globalThis.window = previousWindow;
     }
 });

@@ -102,7 +102,7 @@ function validarHorario(horario: {
 
 const baseContext = withValidators(padelTypes, {validarHorario, validarDiaSemana, validarNombreNoVacio});
 
-// Stage 1: root entities (provincias, usuarios).
+// Entidades raíz: provincias y usuarios.
 const provincia = defineRecord(baseContext, {
     provincia: {type: 'text', label: 'Provincia', nullable: false},
     nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true, inComboBox: true},
@@ -154,7 +154,7 @@ const usuarios = defineEntity(stage1, {
     uks: {usuario_unico: ['usuario']},
 });
 
-// Stage 2: localidades, administradores.
+// Localidades y administradores.
 const localidad = defineRecord(stage1, {
     ...extractPk(provincias),
     localidad: {type: 'text', label: 'Localidad', nullable: false},
@@ -181,7 +181,7 @@ const administradores = defineEntity(stage2, {
     fks: {usuario: {entity: 'usuarios', fields: ['usuario']}},
 });
 
-// Stage 3: clubes.
+// Clubes.
 const club = defineRecord(stage2, {
     club: {type: 'text', label: 'Club', nullable: false},
     nombre: {type: 'text', label: 'Nombre', nullable: false, isName: true, inComboBox: true},
@@ -197,7 +197,7 @@ const clubes = defineEntity(stage3, {
     fks: {localidad: {entity: 'localidades', fields: ['provincia', 'localidad']}},
 });
 
-// Stage 4: canchas, horarios, encargados_club.
+// Canchas, horarios y encargados de club.
 const cancha = defineRecord(stage3, {
     ...extractPk(clubes),
     cancha: {type: 'posInteger', label: 'Cancha', nullable: false},
@@ -243,7 +243,7 @@ const encargados_club = defineEntity(stage4, {
     },
 });
 
-// Stage 5: reservas.
+// Reservas.
 const reserva = defineRecord(stage4, {
     ...extractPk(canchas),
     fecha: {type: 'fecha', label: 'Fecha', nullable: false},
@@ -264,7 +264,7 @@ const reservas = defineEntity(stage5, {
     },
 });
 
-// Stage 6: bloques_reservados, partidas.
+// Bloques reservados y partidas.
 const bloque_reservado = defineRecord(stage5, {
     ...extractPk(canchas),
     fecha: {type: 'fecha', label: 'Fecha', nullable: false},
@@ -296,7 +296,7 @@ const partidas = defineEntity(stage6, {
     },
 });
 
-// Stage 7: partida_jugadores.
+// Jugadores anotados en partidas.
 const partida_jugador = defineRecord(stage6, {
     ...extractPk(partidas),
     usuario: {type: 'text', label: 'Usuario', nullable: false},

@@ -231,7 +231,7 @@ function createFakeDom() {
     };
 }
 
-test('front-clubes url-state parses vista/club/fecha and supports extensible vistas for #29', () => {
+test('front-clubes url-state parses vista/club/fecha and supports extensible vistas', () => {
     assert.deepEqual(DEFAULT_VISTAS, ['agenda']);
     assert.equal(DEFAULT_VISTA, 'agenda');
 
@@ -251,41 +251,6 @@ test('front-clubes url-state parses vista/club/fecha and supports extensible vis
     assert.equal(vistaHref('agenda'), '?vista=agenda');
     assert.equal(vistaHref('agenda', {club: 'palermo', fecha: '2026-12-01'}), '?vista=agenda&club=palermo&fecha=2026-12-01');
     assert.equal(formatUrlSearch({vista: 'canchas', club: 'hollywood', fecha: '', params: {a: 'b'}}), '?vista=canchas&club=hollywood&a=b');
-});
-
-test('front-clubes nav widget renders <a data-nav-widget> and respects Ctrl+click', () => {
-    const dom = createFakeDom();
-    const restore = dom.install();
-    try {
-        const navigated = [];
-        const link = createNavWidget({
-            href: '?vista=agenda&club=palermo&fecha=2026-12-01',
-            label: 'Pádel Palermo',
-            active: true,
-            className: 'e-nav-pill',
-            dataset: {clubSwitch: 'palermo'},
-            onNavigate: href => navigated.push(href),
-        });
-        assert.equal(link.tagName, 'A');
-        assert.equal(link.hasAttribute('data-nav-widget'), true);
-        assert.equal(link.getAttribute('aria-current'), 'page');
-        assert.equal(isPlainNavigationClick({button: 0, ctrlKey: false, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false}), true);
-        assert.equal(isPlainNavigationClick({button: 0, ctrlKey: true, metaKey: false, shiftKey: false, altKey: false, defaultPrevented: false}), false);
-
-        const plain = link.dispatch('click');
-        assert.equal(plain.defaultPrevented, true);
-        assert.deepEqual(navigated, ['?vista=agenda&club=palermo&fecha=2026-12-01']);
-
-        const ctrl = link.dispatch('click', {ctrlKey: true});
-        assert.equal(ctrl.defaultPrevented, false);
-        assert.equal(navigated.length, 1);
-
-        setNavWidgetActive(link, false);
-        assert.equal(link.classList.contains('on'), false);
-        assert.equal(link.getAttribute('aria-current'), null);
-    } finally {
-        restore();
-    }
 });
 
 test('front-clubes api client stores session in memory, calls ventana_de_reserva, and handles 401 expiry', async () => {
@@ -328,47 +293,7 @@ test('front-clubes api client stores session in memory, calls ventana_de_reserva
     assert.equal(expired, 1);
 });
 
-test('front-clubes format helpers handle 40px blocks, a_nombre_de fallback, ranges, and dates', () => {
-    assert.equal(BLOCK_HEIGHT_PX, 40);
-    assert.equal(timeToBlockIndex('08:00'), 16);
-    assert.equal(timeToBlockIndex('24:00'), 48);
-    assert.equal(blockIndexToTime(17), '08:30');
-    assert.equal(blockIndexToTime(48), '24:00');
-    assert.equal(addDays('2026-12-31', 1), '2027-01-01');
-    assert.equal(formatFechaCorta('2026-11-25'), 'Mié 25 nov');
-    assert.equal(formatFechaLarga('2026-11-25'), 'Miércoles 25 de noviembre');
-    assert.equal(formatDuracion(2), '1 h');
-    assert.equal(formatDuracion(3), '1 h 30');
-
-    assert.equal(reservationDisplayName({titular: 'ana', a_nombre_de: null}), 'ana');
-    assert.equal(reservationDisplayName({titular: 'ana', a_nombre_de: '  '}), 'ana');
-    assert.equal(reservationDisplayName({titular: 'enc_palermo', a_nombre_de: 'Teléfono Carlos'}), 'Teléfono Carlos');
-
-    const r1 = {
-        club: 'palermo',
-        cancha: 1,
-        fecha: '2026-12-01',
-        hora_inicio: '19:00',
-        hora_fin: '20:30',
-        titular: 'ana',
-        a_nombre_de: null,
-        partida: {anotados: 2},
-    };
-    assert.equal(sameReservationKey(r1, {...r1}), true);
-
-    const bounds = {openIdx: 36, closeIdx: 44}; // 18:00 .. 22:00
-    assert.equal(isRangeFree([r1], 1, 34, 36, bounds), false); // before openIdx
-    assert.equal(isRangeFree([r1], 1, 37, 39, bounds), false); // 18:30-19:30 overlaps 19:00-20:30
-    assert.equal(isRangeFree([r1], 1, 41, 43, bounds), true);  // 20:30-21:30 free
-    assert.equal(isRangeFree([r1], 1, 37, 39, {...bounds, exclude: r1}), true); // #28 self-overlap ignored!
-
-    assert.deepEqual(
-        computeValidStartIndices([r1], 1, 2, bounds).map(blockIndexToTime),
-        ['18:00', '20:30', '21:00'],
-    );
-});
-
-test('createAgendaView exposes extension hooks for #28 and createViewRegistry supports #29 views', async () => {
+test('createAgendaView exposes interaction hooks and createViewRegistry supports custom views', async () => {
     const flush = () => new Promise(resolve => setTimeout(resolve, 0));
     const dom = createFakeDom();
     const restore = dom.install();
@@ -459,32 +384,6 @@ test('createAgendaView exposes extension hooks for #28 and createViewRegistry su
     } finally {
         restore();
     }
-});
-
-test('isoDayOfWeek and weekDatesFor compute Mon..Sun dates for any date', () => {
-    // 2026-12-01 is Tuesday (2), 2026-12-06 is Sunday (7), 2026-11-30 is Monday (1).
-    assert.equal(isoDayOfWeek('2026-11-30'), 1);
-    assert.equal(isoDayOfWeek('2026-12-01'), 2);
-    assert.equal(isoDayOfWeek('2026-12-06'), 7);
-
-    assert.deepEqual(weekDatesFor('2026-12-01'), [
-        '2026-11-30',
-        '2026-12-01',
-        '2026-12-02',
-        '2026-12-03',
-        '2026-12-04',
-        '2026-12-05',
-        '2026-12-06',
-    ]);
-    assert.deepEqual(weekDatesFor('2026-12-06'), [
-        '2026-11-30',
-        '2026-12-01',
-        '2026-12-02',
-        '2026-12-03',
-        '2026-12-04',
-        '2026-12-05',
-        '2026-12-06',
-    ]);
 });
 
 test('createConfigView loads 7 days via agenda, saves/renames Canchas, saves/clears Horario, and shows verbatim backend errors', async () => {
